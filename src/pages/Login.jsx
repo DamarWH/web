@@ -21,11 +21,48 @@ export default function Login() {
     try {
       const response = await api.post('/auth/login', formData);
       
-      if (response.data.token) {
-        localStorage.setItem('token', response.data.token);
-        navigate('/shop');
+      console.log('📦 Login response:', response.data);
+      
+      if (response.data.token && response.data.user) {
+        const { token, user } = response.data;
+        
+        // ✅ SAVE TOKEN
+        localStorage.setItem('token', token);
+        
+        // ✅ SAVE USER DATA
+        localStorage.setItem('user', JSON.stringify(user));
+        localStorage.setItem('user_id', user.id);
+        localStorage.setItem('user_email', user.email);
+        localStorage.setItem('display_name', user.display_name || user.nama || user.name || '');
+        
+        // ⭐ SAVE ROLE - Check berbagai kemungkinan field dari backend
+        const userRole = user.role || user.user_role || (user.is_admin ? 'admin' : 'user');
+        localStorage.setItem('role', userRole);
+        
+        console.log('✅ Login successful');
+        console.log('👤 User:', user.email);
+        console.log('🔑 Role:', userRole);
+        console.log('💾 Saved to localStorage:', {
+          token: '***',
+          user_id: user.id,
+          user_email: user.email,
+          display_name: user.display_name || user.nama,
+          role: userRole
+        });
+        
+        // ✅ REDIRECT BERDASARKAN ROLE
+        if (userRole === 'admin') {
+          console.log('🔐 Redirecting to admin dashboard...');
+          navigate('/admin/dashboard', { replace: true });
+        } else {
+          console.log('🏠 Redirecting to shop...');
+          navigate('/shop', { replace: true });
+        }
+      } else {
+        throw new Error('Invalid response format');
       }
     } catch (err) {
+      console.error('❌ Login error:', err);
       setError(err.response?.data?.message || 'Login gagal. Periksa email dan password Anda.');
     } finally {
       setLoading(false);

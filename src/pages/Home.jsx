@@ -12,7 +12,7 @@ export default function Home() {
   useEffect(() => {
     api.get('/products')
       .then((res) => {
-        setProducts(res.data.slice(0, 6)); // Ambil 6 produk pertama
+        setProducts(res.data.slice(0, 6));
       })
       .catch((err) => {
         console.error('Gagal ambil produk:', err);
@@ -37,7 +37,6 @@ export default function Home() {
                 alt="Batik Sekarniti"
                 className="h-24 md:h-32 lg:h-36 w-auto mb-6"
             />
-
             
             <p className="text-xl text-gray-600 leading-relaxed max-w-xl">
               Batik tulis dan cap berbasis kearifan lokal dengan dedikasi 
@@ -108,6 +107,112 @@ export default function Home() {
             Baca Selengkapnya
             <ArrowRight className="w-5 h-5" />
           </Link>
+        </div>
+      </section>
+
+      {/* GALERI PROSES PRODUKSI */}
+      <section className="py-24 px-6 bg-gray-900 text-white">
+        <div className="max-w-7xl mx-auto">
+          <div className="text-center mb-16">
+            <div className="inline-block px-4 py-2 bg-white/10 text-white text-sm font-semibold rounded-full mb-4">
+              Di Balik Layar
+            </div>
+            <h2 className="text-4xl md:text-5xl font-bold mb-4">
+              Proses Pembuatan Batik
+            </h2>
+            <p className="text-xl text-gray-300 max-w-3xl mx-auto">
+              Setiap lembar batik adalah hasil kerja tangan terampil pengrajin kami
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="relative aspect-square overflow-hidden rounded-2xl group">
+              <img 
+                src="src/assets/production1.jpg" 
+                alt="Proses Membatik 1"
+                className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                onError={(e) => {
+                  e.target.src = 'https://images.unsplash.com/photo-1610701596007-11502861dcfa?w=500&h=500&fit=crop';
+                }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="absolute bottom-4 left-4 right-4">
+                  <p className="text-white font-semibold text-sm">Menggambar Pola</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative aspect-square overflow-hidden rounded-2xl group">
+              <img 
+                src="src/assets/production2.jpg" 
+                alt="Proses Membatik 2"
+                className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                onError={(e) => {
+                  e.target.src = 'https://images.unsplash.com/photo-1558769132-cb1aea1f9565?w=500&h=500&fit=crop';
+                }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="absolute bottom-4 left-4 right-4">
+                  <p className="text-white font-semibold text-sm">Proses Canting</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative aspect-square overflow-hidden rounded-2xl group">
+              <img 
+                src="src/assets/production3.jpg" 
+                alt="Proses Membatik 3"
+                className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                onError={(e) => {
+                  e.target.src = 'https://images.unsplash.com/photo-1565688534245-05d6b5be184a?w=500&h=500&fit=crop';
+                }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="absolute bottom-4 left-4 right-4">
+                  <p className="text-white font-semibold text-sm">Pewarnaan</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative aspect-square overflow-hidden rounded-2xl group">
+              <img 
+                src="src/assets/production4.jpg" 
+                alt="Proses Membatik 4"
+                className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                onError={(e) => {
+                  e.target.src = 'https://images.unsplash.com/photo-1522199710521-72d69614c702?w=500&h=500&fit=crop';
+                }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="absolute bottom-4 left-4 right-4">
+                  <p className="text-white font-semibold text-sm">Pengeringan</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="relative aspect-square overflow-hidden rounded-2xl group">
+              <img 
+                src="src/assets/production5.jpg" 
+                alt="Proses Membatik 5"
+                className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                onError={(e) => {
+                  e.target.src = 'https://images.unsplash.com/photo-1509319117823-57e59a3a7578?w=500&h=500&fit=crop';
+                }}
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent opacity-0 group-hover:opacity-100 transition-opacity">
+                <div className="absolute bottom-4 left-4 right-4">
+                  <p className="text-white font-semibold text-sm">Finishing</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="text-center mt-12">
+            <p className="text-gray-300 text-lg max-w-2xl mx-auto">
+              Setiap batik kami dikerjakan dengan penuh dedikasi oleh pengrajin berpengalaman, 
+              melalui proses tradisional yang telah diwariskan turun-temurun.
+            </p>
+          </div>
         </div>
       </section>
 

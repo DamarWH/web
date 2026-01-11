@@ -390,24 +390,7 @@ export default function Checkout() {
                 </div>
               </div>
 
-              <button
-                type="submit"
-                disabled={processing}
-                className="w-full py-4 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 shadow-lg hover:shadow-xl"
-              >
-                {processing ? (
-                  <>
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                    Memproses...
-                  </>
-                ) : (
-                  <>
-                    <ShoppingBag className="w-5 h-5" />
-                    Bayar Sekarang
-                  </>
-                )}
-              </button>
-
+              
               <div className="space-y-2 text-sm text-gray-600 text-center">
                 <div className="flex items-center justify-center gap-2">
                   <svg className="w-5 h-5 text-green-600" fill="currentColor" viewBox="0 0 20 20">
@@ -459,16 +442,38 @@ export default function Checkout() {
                 </span>
               </div>
 
+              <button
+                type="submit"
+                disabled={processing}
+                className="w-full py-4 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 shadow-lg hover:shadow-xl"
+              >
+                {processing ? (
+                  <>
+                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
+                    Memproses...
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="w-5 h-5" />
+                    Bayar Sekarang
+                  </>
+                )}
+              </button>
+              
               {/* ⭐ Info Pengiriman */}
-              <div className="bg-green-50 border border-green-200 rounded-lg p-3">
-                <div className="flex items-start gap-2">
-                  <Truck className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs font-semibold text-green-900">Ongkir Flat se-Indonesia</p>
-                    <p className="text-xs text-green-700 mt-1">Estimasi pengiriman 3-5 hari kerja</p>
-                  </div>
+             <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-3">
+              <div className="flex items-start gap-2">
+                <Truck className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-semibold text-green-900">
+                    Ongkir Flat se-Indonesia
+                  </p>
+                  <p className="text-xs text-green-700 mt-1">
+                    Estimasi pengiriman 3–5 hari kerja
+                  </p>
                 </div>
               </div>
+            </div>
             </div>
           </div>
 

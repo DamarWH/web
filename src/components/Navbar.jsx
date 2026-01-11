@@ -1,6 +1,6 @@
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useState, useEffect, useRef } from 'react';
-import { ShoppingCart, Menu, X, User, LogOut, ChevronDown, UserCircle } from 'lucide-react';
+import { ShoppingCart, Menu, X, User, LogOut, ChevronDown, UserCircle, Package, Shield } from 'lucide-react';
 import {jwtDecode} from 'jwt-decode';
 import logo from "../assets/batiksekarniti.png";
 
@@ -9,6 +9,7 @@ export default function Navbar() {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
+  const [userRole, setUserRole] = useState('user');
   const [showDropdown, setShowDropdown] = useState(false);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
@@ -17,7 +18,6 @@ export default function Navbar() {
     loadUserData();
   }, []);
 
-  // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
@@ -32,6 +32,7 @@ export default function Navbar() {
   const loadUserData = () => {
     try {
       const token = localStorage.getItem('token');
+      const userDataStr = localStorage.getItem('user');
       
       if (!token) {
         setIsLoggedIn(false);
@@ -44,9 +45,34 @@ export default function Navbar() {
 
       setIsLoggedIn(true);
       
-      // Ambil nama dari token atau localStorage
-      const name = decoded.name || decoded.display_name || localStorage.getItem('display_name') || 'User';
-      const email = decoded.email || localStorage.getItem('user_email') || '';
+      // ⭐ PRIORITY: Ambil role dari localStorage dulu, baru dari token
+      let role = localStorage.getItem('role') || 'user';
+      
+      if (userDataStr) {
+        try {
+          const userData = JSON.parse(userDataStr);
+          role = userData.role || role;
+        } catch (e) {
+          console.error('Failed to parse user data:', e);
+        }
+      }
+      
+      // Fallback ke token jika role belum ada
+      if (!role || role === 'user') {
+        role = decoded.role || decoded.user_role || 'user';
+      }
+      
+      setUserRole(role);
+      console.log('👤 User role:', role);
+      
+      // Ambil nama dari berbagai sumber
+      const name = decoded.name || 
+                   decoded.display_name || 
+                   localStorage.getItem('display_name') || 
+                   'User';
+      const email = decoded.email || 
+                    localStorage.getItem('user_email') || 
+                    '';
       
       setUserName(name);
       setUserEmail(email);
@@ -58,13 +84,18 @@ export default function Navbar() {
   };
 
   const handleLogout = () => {
+    // Clear semua localStorage
     localStorage.removeItem('token');
+    localStorage.removeItem('user');
     localStorage.removeItem('user_id');
     localStorage.removeItem('user_email');
     localStorage.removeItem('display_name');
+    localStorage.removeItem('role'); // ⭐ PENTING: hapus role juga
+    
     setIsLoggedIn(false);
     setUserName('');
     setUserEmail('');
+    setUserRole('user');
     setShowDropdown(false);
     navigate('/');
   };
@@ -74,7 +105,16 @@ export default function Navbar() {
     navigate('/profile');
   };
 
-  // Get first name or first word from full name
+  const handleTransactionsClick = () => {
+    setShowDropdown(false);
+    navigate('/transactions');
+  };
+
+  const handleAdminDashboardClick = () => {
+    setShowDropdown(false);
+    navigate('/admin/dashboard');
+  };
+
   const getDisplayName = () => {
     if (!userName) return 'User';
     const firstName = userName.split(' ')[0];
@@ -85,7 +125,6 @@ export default function Navbar() {
     <nav className="fixed top-0 left-0 right-0 z-50 bg-white/95 backdrop-blur-sm shadow-sm">
       <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
         
-        {/* LOGO */}
         <Link to="/" className="flex items-center">
           <img
             src={logo}
@@ -94,7 +133,6 @@ export default function Navbar() {
           />
         </Link>
 
-        {/* DESKTOP MENU */}
         <div className="hidden md:flex items-center gap-8">
           <NavLink
             to="/"
@@ -141,7 +179,6 @@ export default function Navbar() {
           </NavLink>
         </div>
 
-        {/* DESKTOP ACTIONS */}
         <div className="hidden md:flex items-center gap-4">
           <Link to="/cart" className="p-2 hover:bg-gray-100 rounded-lg transition">
             <ShoppingCart className="w-5 h-5 text-gray-700" />
@@ -155,19 +192,41 @@ export default function Navbar() {
               >
                 <UserCircle className="w-5 h-5" />
                 <span>{getDisplayName()}</span>
+                {userRole === 'admin' && (
+                  <Shield className="w-4 h-4 text-red-600" />
+                )}
                 <ChevronDown className={`w-4 h-4 transition-transform ${showDropdown ? 'rotate-180' : ''}`} />
               </button>
 
-              {/* Dropdown Menu */}
               {showDropdown && (
                 <div className="absolute right-0 mt-2 w-56 bg-white rounded-lg shadow-lg border border-gray-200 py-2 z-50">
-                  {/* User Info */}
                   <div className="px-4 py-3 border-b border-gray-100">
-                    <p className="text-sm font-semibold text-gray-900 truncate">{userName}</p>
-                    <p className="text-xs text-gray-500 truncate">{userEmail}</p>
+                    <div className="flex items-center justify-between">
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-gray-900 truncate">{userName}</p>
+                        <p className="text-xs text-gray-500 truncate">{userEmail}</p>
+                      </div>
+                      {userRole === 'admin' && (
+                        <span className="ml-2 px-2 py-0.5 text-xs font-semibold text-red-700 bg-red-100 rounded">
+                          Admin
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Menu Items */}
+                  {userRole === 'admin' && (
+                    <>
+                      <button
+                        onClick={handleAdminDashboardClick}
+                        className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-white bg-red-900 hover:bg-red-800 transition"
+                      >
+                        <Shield className="w-4 h-4" />
+                        <span className="font-semibold">Admin Dashboard</span>
+                      </button>
+                      <div className="border-b border-gray-100 my-1"></div>
+                    </>
+                  )}
+
                   <button
                     onClick={handleProfileClick}
                     className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition"
@@ -177,12 +236,22 @@ export default function Navbar() {
                   </button>
 
                   <button
-                    onClick={handleLogout}
-                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition"
+                    onClick={handleTransactionsClick}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-gray-700 hover:bg-gray-50 transition"
                   >
-                    <LogOut className="w-4 h-4" />
-                    <span>Logout</span>
+                    <Package className="w-4 h-4" />
+                    <span>Riwayat Transaksi</span>
                   </button>
+
+                  <div className="border-t border-gray-100 mt-1 pt-1">
+                    <button
+                      onClick={handleLogout}
+                      className="w-full flex items-center gap-3 px-4 py-2.5 text-sm text-red-600 hover:bg-red-50 transition"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Logout</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -197,7 +266,6 @@ export default function Navbar() {
           )}
         </div>
 
-        {/* MOBILE TOGGLE */}
         <button
           onClick={() => setIsOpen(!isOpen)}
           className="md:hidden p-2 hover:bg-gray-100 rounded-lg"
@@ -206,67 +274,66 @@ export default function Navbar() {
         </button>
       </div>
 
-      {/* MOBILE MENU */}
       {isOpen && (
         <div className="md:hidden bg-white border-t">
           <div className="px-6 py-4 space-y-3">
-            {/* User Info (Mobile) */}
             {isLoggedIn && (
               <div className="pb-3 mb-3 border-b border-gray-200">
                 <div className="flex items-center gap-3">
                   <UserCircle className="w-8 h-8 text-gray-600" />
-                  <div>
-                    <p className="text-sm font-semibold text-gray-900">{userName}</p>
-                    <p className="text-xs text-gray-500">{userEmail}</p>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-semibold text-gray-900 truncate">{userName}</p>
+                      {userRole === 'admin' && (
+                        <span className="px-2 py-0.5 text-xs font-semibold text-red-700 bg-red-100 rounded">
+                          Admin
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500 truncate">{userEmail}</p>
                   </div>
                 </div>
               </div>
             )}
 
-            <NavLink
-              to="/"
-              onClick={() => setIsOpen(false)}
-              className="block py-2 text-gray-700 hover:text-red-900"
-            >
+            {isLoggedIn && userRole === 'admin' && (
+              <>
+                <NavLink
+                  to="/admin/dashboard"
+                  onClick={() => setIsOpen(false)}
+                  className="flex items-center gap-2 py-2.5 px-3 bg-red-900 text-white rounded-lg font-semibold"
+                >
+                  <Shield className="w-4 h-4" />
+                  Admin Dashboard
+                </NavLink>
+                <div className="border-b border-gray-200 my-2"></div>
+              </>
+            )}
+
+            <NavLink to="/" onClick={() => setIsOpen(false)} className="block py-2 text-gray-700 hover:text-red-900">
               Home
             </NavLink>
-            <NavLink
-              to="/sejarah"
-              onClick={() => setIsOpen(false)}
-              className="block py-2 text-gray-700 hover:text-red-900"
-            >
+            <NavLink to="/sejarah" onClick={() => setIsOpen(false)} className="block py-2 text-gray-700 hover:text-red-900">
               Sejarah
             </NavLink>
-            <NavLink
-              to="/filosofi"
-              onClick={() => setIsOpen(false)}
-              className="block py-2 text-gray-700 hover:text-red-900"
-            >
+            <NavLink to="/filosofi" onClick={() => setIsOpen(false)} className="block py-2 text-gray-700 hover:text-red-900">
               Filosofi & Visi
             </NavLink>
-            <NavLink
-              to="/shop"
-              onClick={() => setIsOpen(false)}
-              className="block py-2 text-gray-700 hover:text-red-900"
-            >
+            <NavLink to="/shop" onClick={() => setIsOpen(false)} className="block py-2 text-gray-700 hover:text-red-900">
               Shop
             </NavLink>
-            <NavLink
-              to="/cart"
-              onClick={() => setIsOpen(false)}
-              className="block py-2 text-gray-700 hover:text-red-900"
-            >
+            <NavLink to="/cart" onClick={() => setIsOpen(false)} className="block py-2 text-gray-700 hover:text-red-900">
               Keranjang
             </NavLink>
             
             {isLoggedIn ? (
               <>
-                <NavLink
-                  to="/profile"
-                  onClick={() => setIsOpen(false)}
-                  className="block py-2 text-gray-700 hover:text-red-900"
-                >
+                <NavLink to="/profile" onClick={() => setIsOpen(false)} className="block py-2 text-gray-700 hover:text-red-900">
                   Profil Saya
+                </NavLink>
+                <NavLink to="/transactions" onClick={() => setIsOpen(false)} className="flex items-center gap-2 py-2 text-gray-700 hover:text-red-900">
+                  <Package className="w-4 h-4" />
+                  Riwayat Transaksi
                 </NavLink>
                 <button
                   onClick={() => {
@@ -279,11 +346,7 @@ export default function Navbar() {
                 </button>
               </>
             ) : (
-              <NavLink
-                to="/login"
-                onClick={() => setIsOpen(false)}
-                className="block py-2 text-red-900 font-semibold"
-              >
+              <NavLink to="/login" onClick={() => setIsOpen(false)} className="block py-2 text-red-900 font-semibold">
                 Login
               </NavLink>
             )}
@@ -291,5 +354,5 @@ export default function Navbar() {
         </div>
       )}
     </nav>
-    );
-}
+  );
+} 

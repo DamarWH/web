@@ -28,9 +28,28 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       // Token invalid or expired
+      const currentPath = window.location.pathname;
+      
+      // Clear auth data
       localStorage.removeItem('token');
-      window.location.href = '/login';
+      localStorage.removeItem('user');
+      
+      // Redirect based on current path
+      if (currentPath.startsWith('/admin')) {
+        // If on admin pages, redirect to admin login
+        window.location.href = '/admin/login';
+      } else {
+        // If on user pages, redirect to user login
+        window.location.href = '/login';
+      }
     }
+    
+    // Handle 403 Forbidden (tidak punya akses)
+    if (error.response?.status === 403) {
+      console.error('Access denied:', error.response.data);
+      // Bisa tambahkan toast notification di sini
+    }
+    
     return Promise.reject(error);
   }
 );

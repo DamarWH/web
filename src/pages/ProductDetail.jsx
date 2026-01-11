@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ShoppingCart, Minus, Plus, ArrowLeft, Package, Shield, Truck, Ruler } from 'lucide-react';
+import { ShoppingCart, Minus, Plus, ArrowLeft, Package, Shield, Truck, Ruler, CheckCircle } from 'lucide-react';
+import { useToast } from '../components/ToastContext';
+import ConfirmationModal from '../components/ConfirmationModal';
 import api from '../services/api';
 import axios from 'axios';
 
@@ -8,6 +10,7 @@ export default function ProductDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const { toast } = useToast();
   
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -27,6 +30,9 @@ export default function ProductDetail() {
   const [selectedSize, setSelectedSize] = useState('');
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   
+  // State untuk success modal
+  const [showSuccessModal, setShowSuccessModal] = useState(false);
+  
   // SIZE LABEL MAP - untuk mapping angka ke huruf (jika database pakai angka)
   const SIZE_LABEL_MAP = {
     "0": "XS",
@@ -41,7 +47,6 @@ export default function ProductDetail() {
   // Get available sizes from product.size_stock
   const rawSizeStock = product?.size_stock || {};
   
-  // DEBUG: Log untuk cek data
   console.log('🔍 Raw sizeStock:', rawSizeStock);
   console.log('🔍 Type of sizeStock:', typeof rawSizeStock);
   
@@ -62,11 +67,9 @@ export default function ProductDetail() {
   
   // Fungsi untuk normalize ukuran - handle format huruf (S, M, L) atau angka (0, 1, 2)
   const normalizeSizeKey = (key) => {
-    // Jika key adalah angka (string), convert ke label
     if (SIZE_LABEL_MAP[key]) {
       return SIZE_LABEL_MAP[key];
     }
-    // Jika sudah huruf, return uppercase
     return key.toString().toUpperCase();
   };
   
@@ -79,7 +82,6 @@ export default function ProductDetail() {
   
   // Get stock for selected size - handle both formats
   const getStockForSize = (label) => {
-    // Cari di parsedSizeStock dengan key asli atau normalized
     const entry = Object.entries(parsedSizeStock).find(
       ([k]) => {
         const normalizedKey = normalizeSizeKey(k);
@@ -94,7 +96,6 @@ export default function ProductDetail() {
   useEffect(() => {
     const fetchProduct = async () => {
       try {
-        // PRIORITAS 1: Cek data dari navigation state
         if (location.state?.product) {
           console.log("✅ Product data from navigation state:", location.state.product);
           setProduct(location.state.product);
@@ -104,7 +105,6 @@ export default function ProductDetail() {
         
         console.log("🔍 Fetching product with ID:", id);
         
-        // PRIORITAS 2: Coba berbagai endpoint yang mungkin
         const endpoints = [
           `/products/${id}`,
           `/api/products/${id}`,
@@ -119,16 +119,13 @@ export default function ProductDetail() {
             console.log(`📡 Trying endpoint: ${endpoint}`);
             const res = await api.get(endpoint);
             
-            // Jika endpoint spesifik product
             if (endpoint.includes(`/${id}`)) {
               if (res.data) {
                 foundProduct = res.data;
                 console.log("✅ Product found from direct endpoint:", foundProduct.nama);
                 break;
               }
-            } 
-            // Jika endpoint list semua products
-            else {
+            } else {
               const products = Array.isArray(res.data) ? res.data : res.data.products || [];
               foundProduct = products.find(p => p.id.toString() === id.toString());
               
@@ -165,20 +162,20 @@ export default function ProductDetail() {
     const token = localStorage.getItem('token');
     
     if (!token) {
-      alert('Silakan login terlebih dahulu');
-      navigate('/login');
+      toast.warning('Login Diperlukan', 'Silakan login terlebih dahulu untuk menambahkan produk ke keranjang');
+      setTimeout(() => navigate('/login'), 1500);
       return;
     }
 
     // Validasi ukuran jika produk memiliki size_stock
     if (Object.keys(parsedSizeStock).length > 0 && !selectedSize) {
-      alert('Mohon pilih ukuran terlebih dahulu');
+      toast.warning('Pilih Ukuran', 'Mohon pilih ukuran terlebih dahulu');
       return;
     }
 
     // Validasi stok
     if (Object.keys(parsedSizeStock).length > 0 && currentStock <= 0) {
-      alert('Stok ukuran yang dipilih habis');
+      toast.error('Stok Habis', 'Stok ukuran yang dipilih habis');
       return;
     }
 
@@ -217,14 +214,14 @@ export default function ProductDetail() {
       }
 
       if (success) {
-        alert(`Produk berhasil ditambahkan ke keranjang!${selectedSize ? `\nUkuran: ${selectedSize}` : ''}`);
-        navigate('/cart');
+        setShowSuccessModal(true);
+        toast.success('Berhasil!', `Produk berhasil ditambahkan ke keranjang${selectedSize ? ` (Ukuran: ${selectedSize})` : ''}`);
       } else {
         throw new Error('Semua cart endpoints gagal');
       }
     } catch (err) {
       console.error('❌ Gagal tambah ke keranjang:', err);
-      alert('Gagal menambahkan produk ke keranjang. ' + (err.response?.data?.message || err.message));
+      toast.error('Gagal', err.response?.data?.message || 'Gagal menambahkan produk ke keranjang');
     } finally {
       setAddingToCart(false);
     }
@@ -232,7 +229,7 @@ export default function ProductDetail() {
 
   const handleSizeRecommendation = async () => {
     if (!sizeData.height || !sizeData.weight || !sizeData.age) {
-      alert('Mohon isi semua field (tinggi badan, berat badan, dan umur)');
+      toast.warning('Data Tidak Lengkap', 'Mohon isi semua field (tinggi badan, berat badan, dan umur)');
       return;
     }
 
@@ -241,22 +238,22 @@ export default function ProductDetail() {
     const age = parseInt(sizeData.age);
 
     if (isNaN(height) || isNaN(weight) || isNaN(age)) {
-      alert('Mohon masukkan angka yang valid');
+      toast.error('Input Tidak Valid', 'Mohon masukkan angka yang valid');
       return;
     }
 
     if (height < 100 || height > 250) {
-      alert('Tinggi badan harus antara 100-250 cm');
+      toast.warning('Tinggi Tidak Valid', 'Tinggi badan harus antara 100-250 cm');
       return;
     }
 
     if (weight < 30 || weight > 200) {
-      alert('Berat badan harus antara 30-200 kg');
+      toast.warning('Berat Tidak Valid', 'Berat badan harus antara 30-200 kg');
       return;
     }
 
     if (age < 10 || age > 100) {
-      alert('Umur harus antara 10-100 tahun');
+      toast.warning('Umur Tidak Valid', 'Umur harus antara 10-100 tahun');
       return;
     }
 
@@ -275,12 +272,13 @@ export default function ProductDetail() {
       
       if (response.data && response.data.recommended_size) {
         setRecommendedSize(response.data.recommended_size);
+        toast.success('Rekomendasi Didapat!', `Ukuran yang cocok untuk Anda: ${response.data.recommended_size}`);
       } else {
-        alert('Gagal mendapatkan rekomendasi ukuran. Respons tidak valid.');
+        toast.error('Gagal', 'Gagal mendapatkan rekomendasi ukuran. Respons tidak valid.');
       }
     } catch (err) {
       console.error('❌ Gagal mendapatkan rekomendasi ukuran:', err);
-      alert('Gagal mendapatkan rekomendasi ukuran. Silakan coba lagi.');
+      toast.error('Error', 'Gagal mendapatkan rekomendasi ukuran. Silakan coba lagi.');
     } finally {
       setLoadingSize(false);
     }
@@ -290,6 +288,20 @@ export default function ProductDetail() {
     setShowSizeModal(false);
     setRecommendedSize(null);
     setSizeData({ height: '', weight: '', age: '' });
+  };
+
+  const handleSuccessModalClose = () => {
+    setShowSuccessModal(false);
+  };
+
+  const handleGoToCart = () => {
+    setShowSuccessModal(false);
+    navigate('/cart');
+  };
+
+  const handleContinueShopping = () => {
+    setShowSuccessModal(false);
+    navigate('/shop');
   };
 
   if (loading) {
@@ -363,6 +375,18 @@ export default function ProductDetail() {
 
   return (
     <div className="bg-white pt-20 min-h-screen">
+      {/* Success Modal */}
+      <ConfirmationModal
+        isOpen={showSuccessModal}
+        onClose={handleSuccessModalClose}
+        onConfirm={handleGoToCart}
+        title="Berhasil Ditambahkan! 🎉"
+        message={`Produk ${product.nama} telah ditambahkan ke keranjang${selectedSize ? ` dengan ukuran ${selectedSize}` : ''}.`}
+        confirmText="Lihat Keranjang"
+        cancelText="Lanjut Belanja"
+        type="info"
+      />
+
       <div className="max-w-7xl mx-auto px-6 py-12">
         
         <button
@@ -541,9 +565,7 @@ export default function ProductDetail() {
                 
                 {selectedSize && (
                   <p className="text-sm text-green-600 mt-3 flex items-center gap-1 font-medium">
-                    <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
+                    <CheckCircle className="w-4 h-4" />
                     Ukuran {selectedSize} dipilih (Stok: {currentStock})
                   </p>
                 )}
@@ -733,6 +755,7 @@ export default function ProductDetail() {
                     onClick={() => {
                       setSelectedSize(recommendedSize);
                       handleCloseSizeModal();
+                      toast.success('Ukuran Dipilih', `Ukuran ${recommendedSize} telah dipilih berdasarkan rekomendasi AI`);
                     }}
                     className="w-full py-3 bg-green-600 text-white font-bold rounded-xl hover:bg-green-700 transition shadow-lg"
                   >
