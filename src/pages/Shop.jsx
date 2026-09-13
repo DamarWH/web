@@ -1,24 +1,26 @@
-import { useEffect, useState } from 'react';
-import { Search, SlidersHorizontal, Ruler, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useEffect, useState, useRef } from 'react';
+import { Search, SlidersHorizontal, Ruler, X, Sparkles, HandMetal, Heart, ChevronRight } from 'lucide-react';
+import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
+import { useToast } from '../components/ToastContext';
 import api from '../services/api';
 import ProductCard from '../components/ProductCard';
-import axios from 'axios';
+import AiSizerModal from './SizeRecommendation/AiSizerModal';
 
 export default function Shop() {
+  const { toast } = useToast();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
-  
-  // State untuk prediksi ukuran
+
   const [showSizeModal, setShowSizeModal] = useState(false);
-  const [sizeData, setSizeData] = useState({
-    height: '',
-    weight: '',
-    age: ''
-  });
   const [predictedSize, setPredictedSize] = useState(null);
-  const [loadingPrediction, setLoadingPrediction] = useState(false);
+
+  const { scrollY } = useScroll();
+  const opacity = useTransform(scrollY, [0, 400], [1, 0]);
+  const scale = useTransform(scrollY, [0, 400], [1, 1.1]);
+  const yHero = useTransform(scrollY, [0, 400], [0, 100]);
 
   useEffect(() => {
     fetchProducts();
@@ -27,9 +29,11 @@ export default function Shop() {
   const fetchProducts = async () => {
     try {
       const response = await api.get('/products');
-      // Parse size_stock jika berupa string JSON
-      const productsWithParsedSizes = response.data.map(product => {
-        if (product.size_stock && typeof product.size_stock === 'string') {
+      const rawData = response.data?.data || response.data || [];
+      const safeData = Array.isArray(rawData) ? rawData : [];
+      
+      const productsWithParsedSizes = safeData.map((product) => {
+        if (product && product.size_stock && typeof product.size_stock === 'string') {
           try {
             product.size_stock = JSON.parse(product.size_stock);
           } catch (e) {
@@ -41,324 +45,260 @@ export default function Shop() {
       setProducts(productsWithParsedSizes);
     } catch (err) {
       console.error('Gagal ambil produk:', err);
+      toast.error('Gagal Memuat', 'Tidak dapat memuat produk. Silakan refresh halaman.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleSizePrediction = async () => {
-    if (!sizeData.height || !sizeData.weight || !sizeData.age) {
-      alert('Mohon isi tinggi badan, berat badan, dan umur');
-      return;
-    }
-
-    const height = parseInt(sizeData.height);
-    const weight = parseInt(sizeData.weight);
-    const age = parseInt(sizeData.age);
-
-    // Validasi input
-    if (height < 100 || height > 250 || weight < 30 || weight > 200 || age < 10 || age > 100) {
-      alert('Input diluar rentang wajar. Tinggi: 100-250cm, Berat: 30-200kg, Umur: 10-100 tahun');
-      return;
-    }
-
-    setLoadingPrediction(true);
-    
-    try {
-      const response = await axios.post('https://knnpp-production.up.railway.app/predict', {
-        weight: weight,
-        age: age,
-        height: height
-      });
-      
-      if (response.data && response.data.recommended_size) {
-        setPredictedSize(response.data.recommended_size);
-      } else {
-        alert('Gagal mendapatkan prediksi ukuran');
-      }
-    } catch (err) {
-      console.error('Gagal mendapatkan prediksi ukuran:', err);
-      alert('Gagal mendapatkan prediksi ukuran. Silakan coba lagi.');
-    } finally {
-      setLoadingPrediction(false);
-    }
-  };
-
-  const filteredProducts = products.filter((product) => {
-    const matchesSearch = product.nama.toLowerCase().includes(searchTerm.toLowerCase());
+  const filteredProducts = (Array.isArray(products) ? products : []).filter((product) => {
+    if (!product) return false;
+    const matchesSearch = (product.nama || '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCategory = selectedCategory === 'all' || product.kategori === selectedCategory;
-    
     let matchesSize = true;
-    if (predictedSize) {
-      // Cek apakah produk memiliki size_stock
-      if (product.size_stock && typeof product.size_stock === 'object') {
-        const sizeStockMap = product.size_stock;
-        const availableSizes = Object.keys(sizeStockMap).map(s => s.toLowerCase());
-        matchesSize = availableSizes.includes(predictedSize.toLowerCase());
-        
-        // Cek juga stok untuk ukuran tersebut
-        if (matchesSize) {
-          const stockValue = sizeStockMap[predictedSize] || 
-                            sizeStockMap[predictedSize.toLowerCase()] || 
-                            sizeStockMap[predictedSize.toUpperCase()];
-          if (stockValue !== undefined) {
-            const stock = typeof stockValue === 'number' ? stockValue : parseInt(stockValue) || 0;
-            matchesSize = stock > 0;
-          }
-        }
-      } else {
-        matchesSize = false;
+    if (predictedSize && product.size_stock && typeof product.size_stock === 'object') {
+      const sizeStockMap = product.size_stock;
+      const availableSizes = Object.keys(sizeStockMap).map((s) => s.toLowerCase());
+      matchesSize = availableSizes.includes(predictedSize.toLowerCase());
+      if (matchesSize) {
+        const stockValue = sizeStockMap[predictedSize] ?? sizeStockMap[predictedSize.toLowerCase()] ?? sizeStockMap[predictedSize.toUpperCase()];
+        const stock = typeof stockValue === 'number' ? stockValue : parseInt(stockValue) || 0;
+        matchesSize = stock > 0;
       }
+    } else if (predictedSize) {
+      matchesSize = false;
     }
-    
     return matchesSearch && matchesCategory && matchesSize;
+  }).sort((a, b) => {
+    // Calculate total stock for sorting
+    const getStock = (p) => {
+        if (!p || !p.size_stock) return 0;
+        if (typeof p.size_stock === 'number') return p.size_stock;
+        return Object.values(p.size_stock).reduce((sum, val) => sum + (parseInt(val) || 0), 0);
+    };
+    const stockA = getStock(a);
+    const stockB = getStock(b);
+    if (stockA > 0 && stockB === 0) return -1;
+    if (stockA === 0 && stockB > 0) return 1;
+    return 0;
   });
 
-  const categories = ['all', ...new Set(products.map(p => p.kategori).filter(Boolean))];
+  const categories = ['all', ...new Set((Array.isArray(products) ? products : []).map((p) => p?.kategori).filter(Boolean))];
 
   return (
-    <div className="bg-white pt-20 min-h-screen">
-      
-      {/* HEADER */}
-      <section className="py-16 px-6 bg-gradient-to-br from-red-50 to-white">
-        <div className="max-w-7xl mx-auto">
-          <h1 className="text-5xl font-bold text-gray-900 mb-4">Shop Batik</h1>
-          <p className="text-xl text-gray-600">
-            Koleksi batik tulis dan cap berkualitas tinggi langsung dari pengrajin
-          </p>
+    <div className="min-h-screen bg-white selection:bg-[#8B1E1E]/10 selection:text-[#8B1E1E]">
+
+      {/* 1. CINEMATIC GALLERY HEADER */}
+      <section className="relative h-[80vh] flex items-center justify-center bg-[#1C1C1C] overflow-hidden">
+        <motion.div style={{ opacity, scale }} className="absolute inset-0 z-0">
+          <img
+            src="/images/1.JPG"
+            className="w-full h-full object-cover opacity-50 transition-all duration-[3s]"
+            alt="Shop Header"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-transparent to-black/80"></div>
+          <div className="absolute inset-0 bg-black/40"></div>
+        </motion.div>
+
+        <div className="container mx-auto px-6 relative z-10 text-center">
+          <motion.div
+            initial={{ opacity: 0, y: 50 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 1.5, ease: "easeOut" }}
+            style={{ y: yHero }}
+            className="max-w-4xl mx-auto"
+          >
+            <motion.span
+              animate={{ opacity: 1, letterSpacing: "0.2em" }}
+              transition={{ duration: 2 }}
+              className="text-[#D4AF37] font-black uppercase text-[10px] md:text-xs block mb-8"
+            >
+              Koleksi Terpilih
+            </motion.span>
+            <h1 className="text-6xl md:text-9xl font-black text-white italic leading-none tracking-tighter mb-10 drop-shadow-2xl">
+              Galeri <span className="font-normal not-italic opacity-40">Eksklusif</span><br />
+              <span className="opacity-90">Batik.</span>
+            </h1>
+            <div className="w-24 h-[1px] bg-[#D4AF37] mx-auto mb-10"></div>
+            <p className="text-sm md:text-lg text-white font-light max-w-xl mx-auto leading-relaxed uppercase tracking-[0.2em] opacity-90">
+              Eksplorasi mahakarya batik tulis dan cap dengan sentuhan modern dan eksklusivitas tanpa batas.
+            </p>
+          </motion.div>
         </div>
+
+        {/* Bottom Fade to Content */}
+        <div className="absolute bottom-0 left-0 right-0 h-32 bg-gradient-to-t from-white to-transparent"></div>
       </section>
 
-      {/* FILTER & SEARCH */}
-      <section className="py-8 px-6 border-b bg-white sticky top-20 z-40">
-        <div className="max-w-7xl mx-auto space-y-4">
-          
-          <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
-            {/* SEARCH */}
-            <div className="relative w-full md:w-96">
-              <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
-              <input
-                type="text"
-                placeholder="Cari produk..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-12 pr-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none"
-              />
+      {/* 2. FILTER & TOOLS SECTION (Refined) */}
+      <section className="sticky top-20 z-40 bg-white/80 backdrop-blur-xl border-b border-[#E5E5E5] shadow-sm">
+        <div className="container mx-auto px-6 py-8">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-12">
+            {/* Category Pills */}
+            <div className="flex items-center gap-10 overflow-x-auto pb-4 lg:pb-0 hide-scrollbar w-full lg:w-auto">
+              <span className="text-[10px] font-black uppercase tracking-[0.4em] text-[#D4AF37] flex-shrink-0">Saring</span>
+              <div className="flex items-center gap-8">
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    onClick={() => setSelectedCategory(cat)}
+                    className={`text-[10px] font-black uppercase tracking-[0.3em] transition-all duration-500 relative pb-2 ${selectedCategory === cat ? 'text-[#1C1C1C]' : 'text-gray-300 hover:text-[#1C1C1C]'
+                      }`}
+                  >
+                    {cat === 'all' ? 'Semua Koleksi' : cat}
+                    {selectedCategory === cat && (
+                      <motion.div layoutId="activeCat" className="absolute bottom-0 left-0 w-full h-[1px] bg-[#8B1E1E]" />
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* SIZE PREDICTION BUTTON */}
-            <button
-              onClick={() => setShowSizeModal(true)}
-              className="px-6 py-3 bg-red-900 text-white font-semibold rounded-xl hover:bg-red-800 transition flex items-center gap-2 whitespace-nowrap"
-            >
-              <Ruler className="w-5 h-5" />
-              Prediksi Ukuran Saya
-            </button>
-          </div>
-
-          {/* CATEGORY FILTER */}
-          <div className="flex items-center gap-3 w-full overflow-x-auto pb-2">
-            <SlidersHorizontal className="w-5 h-5 text-gray-600 flex-shrink-0" />
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-5 py-2 rounded-full font-medium transition whitespace-nowrap ${
-                  selectedCategory === cat
-                    ? 'bg-red-900 text-white'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                }`}
-              >
-                {cat === 'all' ? 'Semua' : cat}
-              </button>
-            ))}
-          </div>
-
-          {/* PREDICTED SIZE INDICATOR */}
-          {predictedSize && (
-            <div className="flex items-center justify-between bg-green-50 border border-green-200 rounded-xl p-4">
-              <div className="flex items-center gap-3">
-                <Ruler className="w-5 h-5 text-green-600" />
-                <div>
-                  <p className="font-semibold text-gray-900">
-                    Filter Aktif: Ukuran {predictedSize}
-                  </p>
-                  <p className="text-sm text-gray-600">
-                    Menampilkan produk sesuai ukuran Anda
-                  </p>
-                </div>
+            {/* Search & Tool */}
+            <div className="flex flex-col sm:flex-row items-center gap-6 w-full lg:w-auto">
+              <div className="relative w-full sm:w-80 group">
+                <Search className="absolute left-5 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 group-focus-within:text-[#D4AF37] transition-all" />
+                <input
+                  type="text"
+                  placeholder="Cari motif atau nama..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-14 pr-4 py-5 bg-white border border-gray-200 text-[#1C1C1C] text-[10px] font-black tracking-[0.1em] focus:outline-none focus:border-[#1C1C1C] focus:bg-white transition-all rounded-sm placeholder:text-gray-300 uppercase"
+                />
               </div>
               <button
-                onClick={() => {
-                  setPredictedSize(null);
-                  setSizeData({ height: '', weight: '', age: '' });
-                }}
-                className="p-2 hover:bg-green-100 rounded-lg transition"
+                onClick={() => setShowSizeModal(true)}
+                className="w-full sm:w-auto flex items-center justify-center gap-6 px-10 py-5 bg-[#1C1C1C] text-white text-[10px] font-black uppercase tracking-[0.4em] hover:bg-[#8B1E1E] transition-all duration-500 rounded-sm shadow-2xl group"
               >
-                <X className="w-5 h-5 text-gray-600" />
+                <Ruler size={14} className="group-hover:rotate-12 transition-transform" />
+                Rekomendasi Ukuran Pintar
               </button>
             </div>
-          )}
+          </div>
+
+          {/* Active Filter Prompt */}
+          <AnimatePresence>
+            {predictedSize && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                className="mt-8 flex flex-col sm:flex-row items-center justify-between bg-[#1C1C1C] p-5 px-10 rounded-sm gap-6 shadow-2xl overflow-hidden relative"
+              >
+                <div className="absolute top-0 left-0 w-1 h-full bg-[#D4AF37]"></div>
+                <div className="flex items-center gap-6">
+                  <Sparkles className="text-[#D4AF37] animate-pulse" size={20} />
+                  <p className="text-[10px] text-white font-black uppercase tracking-[0.3em]">
+                    Menampilkan koleksi eksklusif untuk ukuran: <span className="text-[#D4AF37] text-sm ml-4">{predictedSize}</span>
+                  </p>
+                </div>
+                <button
+                  onClick={() => setPredictedSize(null)}
+                  className="text-[10px] text-white/40 hover:text-white uppercase tracking-[0.2em] font-black flex items-center gap-3 transition-colors group"
+                >
+                  <X size={14} className="group-hover:rotate-90 transition-transform" /> Hapus Saringan
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </section>
 
-      {/* PRODUCTS GRID */}
-      <section className="py-12 px-6">
-        <div className="max-w-7xl mx-auto">
-          
+      {/* 3. PRODUCT GRID SECTION */}
+      <section className="py-24 md:py-40">
+        <div className="container mx-auto px-6 md:px-12">
           {loading ? (
-            <div className="text-center py-20">
-              <div className="inline-block w-12 h-12 border-4 border-red-900 border-t-transparent rounded-full animate-spin"></div>
-              <p className="mt-4 text-gray-600">Memuat produk...</p>
+            <div className="flex flex-col items-center justify-center py-40 gap-8">
+              <div className="w-12 h-12 border-[1px] border-[#1C1C1C] border-t-transparent animate-spin rounded-full"></div>
+              <p className="text-[10px] font-black uppercase tracking-[0.5em] text-gray-300">Menyusun Galeri</p>
             </div>
           ) : filteredProducts.length === 0 ? (
-            <div className="text-center py-20">
-              <p className="text-xl text-gray-600 mb-2">
-                {predictedSize 
-                  ? `Tidak ada produk dengan ukuran ${predictedSize} yang tersedia`
-                  : searchQuery 
-                  ? `Tidak ada produk yang cocok dengan pencarian "${searchQuery}"`
-                  : 'Produk tidak ditemukan'
-                }
+            <div className="py-40 text-center border-[1px] border-[#E5E5E5] bg-white rounded-sm px-12">
+              <div className="w-16 h-[1px] bg-[#D4AF37] mx-auto mb-10"></div>
+              <h2 className="text-4xl md:text-9xl font-black uppercase text-[#1C1C1C] mb-8 tracking-tighter italic leading-none">Mahakarya Tidak <br /><span className="not-italic text-[#8B1E1E]">Ditemukan.</span></h2>
+
+              <p className="text-gray-400 font-light mb-12 max-w-md mx-auto leading-relaxed text-lg">
+                {predictedSize
+                  ? `Maaf, produk eksklusif untuk ukuran ${predictedSize} saat ini belum tersedia dalam koleksi pilihan Anda.` : `Tidak ada mahakarya yang sesuai dengan kriteria pencarian Anda.`}
               </p>
               <button
                 onClick={() => {
                   setSearchTerm('');
                   setSelectedCategory('all');
                   setPredictedSize(null);
-                  setSizeData({ height: '', weight: '', age: '' });
                 }}
-                className="mt-4 px-6 py-2 bg-red-900 text-white rounded-lg hover:bg-red-800 transition"
+                className="px-16 py-6 bg-[#1C1C1C] text-white text-[10px] font-black uppercase tracking-[0.5em] hover:bg-[#8B1E1E] transition-all duration-500 rounded-sm shadow-2xl"
               >
-                Reset Filter
+                Atur Ulang Pencarian
               </button>
             </div>
           ) : (
-            <>
-              <div className="mb-6 text-gray-600">
-                Menampilkan {filteredProducts.length} produk
-              </div>
-              
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                {filteredProducts.map((product) => (
-                  <ProductCard key={product.id} product={product} />
+            <motion.div
+              layout
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-12 gap-y-24"
+            >
+              <AnimatePresence mode="popLayout">
+                {filteredProducts.map((product, idx) => (
+                  <motion.div
+                    key={product.id}
+                    layout
+                    initial={{ opacity: 0, y: 30 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true }}
+                    exit={{ opacity: 0, scale: 0.9 }}
+                    transition={{ duration: 0.8, delay: (idx % 4) * 0.1 }}
+                  >
+                    <ProductCard product={product} variant="gallery" />
+                  </motion.div>
                 ))}
-              </div>
-            </>
+              </AnimatePresence>
+            </motion.div>
           )}
         </div>
       </section>
 
-      {/* SIZE PREDICTION MODAL */}
-      {showSizeModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-6">
-          <div className="bg-white rounded-2xl max-w-md w-full p-8 relative">
-            <button
-              onClick={() => {
-                setShowSizeModal(false);
-                if (!predictedSize) {
-                  setSizeData({ height: '', weight: '', age: '' });
-                }
-              }}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
-            >
-              <X className="w-6 h-6" />
-            </button>
+      {/* 4. CALL TO STORY */}
+      <section className="py-32 bg-[#1C1C1C] text-white overflow-hidden relative">
+        <div className="absolute top-0 left-0 w-full h-px bg-gradient-to-r from-transparent via-[#D4AF37]/30 to-transparent"></div>
+        <div className="container mx-auto px-6 text-center relative z-10">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            whileInView={{ opacity: 1, y: 0 }}
+            viewport={{ once: true }}
+            className="max-w-3xl mx-auto space-y-12"
+          >
+            <span className="text-[#D4AF37] font-black uppercase tracking-[0.2em] text-[10px] md:text-xs">Asal-usul</span>
+            <h3 className="text-4xl md:text-9xl font-black text-white uppercase tracking-tighter leading-none">Setiap Motif <br /><span className="italic font-normal text-[#D4AF37]">Memiliki Jiwa.</span></h3>
 
-            <div className="text-center mb-6">
-              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Ruler className="w-8 h-8 text-red-900" />
-              </div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-2">Prediksi Ukuran Saya</h2>
-              <p className="text-gray-600">Temukan produk yang sesuai dengan ukuran Anda</p>
-            </div>
-
-            {!predictedSize ? (
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-900 mb-2">
-                    Tinggi Badan (cm)
-                  </label>
-                  <input
-                    type="number"
-                    value={sizeData.height}
-                    onChange={(e) => setSizeData({ ...sizeData, height: e.target.value })}
-                    placeholder="Contoh: 170"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-900 mb-2">
-                    Berat Badan (kg)
-                  </label>
-                  <input
-                    type="number"
-                    value={sizeData.weight}
-                    onChange={(e) => setSizeData({ ...sizeData, weight: e.target.value })}
-                    placeholder="Contoh: 65"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-900 mb-2">
-                    Umur (tahun)
-                  </label>
-                  <input
-                    type="number"
-                    value={sizeData.age}
-                    onChange={(e) => setSizeData({ ...sizeData, age: e.target.value })}
-                    placeholder="Contoh: 25"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none"
-                  />
-                </div>
-
-                <button
-                  onClick={handleSizePrediction}
-                  disabled={loadingPrediction}
-                  className="w-full py-3 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {loadingPrediction ? 'Memproses...' : 'Dapatkan Prediksi'}
-                </button>
-              </div>
-            ) : (
-              <div className="text-center">
-                <div className="bg-green-50 border-2 border-green-500 rounded-xl p-8 mb-6">
-                  <p className="text-gray-600 mb-2">Ukuran yang cocok untuk Anda:</p>
-                  <p className="text-5xl font-bold text-green-600 mb-2">{predictedSize}</p>
-                  <p className="text-sm text-gray-500">
-                    Berdasarkan tinggi {sizeData.height} cm, berat {sizeData.weight} kg, umur {sizeData.age} tahun
-                  </p>
-                </div>
-
-                <p className="text-sm text-gray-600 mb-4">
-                  Produk akan difilter sesuai ukuran Anda
-                </p>
-
-                <div className="space-y-3">
-                  <button
-                    onClick={() => setShowSizeModal(false)}
-                    className="w-full py-3 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition"
-                  >
-                    Lihat Produk
-                  </button>
-                  
-                  <button
-                    onClick={() => {
-                      setPredictedSize(null);
-                      setSizeData({ height: '', weight: '', age: '' });
-                    }}
-                    className="w-full py-3 border-2 border-gray-300 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition"
-                  >
-                    Reset Prediksi
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+            <p className="text-white/40 font-light leading-relaxed text-lg italic">
+              "Dibalik setiap goresan canting dan ketukan cap terdapat cerita kesabaran yang tak terhitung oleh waktu."
+            </p>
+            <Link to="/sejarah" className="group inline-flex items-center gap-8 py-8 px-16 bg-white text-[#1C1C1C] text-[10px] font-black uppercase tracking-[0.5em] hover:bg-[#8B1E1E] hover:text-white transition-all duration-500 rounded-sm shadow-2xl">
+              Temukan Kisah Kami
+              <ChevronRight className="w-4 h-4 group-hover:translate-x-3 transition-transform duration-500" />
+            </Link>
+          </motion.div>
         </div>
-      )}
+      </section>
+
+      <AnimatePresence>
+        {showSizeModal && (
+          <AiSizerModal
+            isOpen={showSizeModal}
+            onClose={() => setShowSizeModal(false)}
+            onSuccess={(recommendedSize) => {
+              setPredictedSize(recommendedSize);
+              setShowSizeModal(false);
+              toast.success('Prediksi Berhasil!', `Ukuran eksklusif Anda: ${recommendedSize}`);
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <style>{`
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      `}</style>
     </div>
   );
 }

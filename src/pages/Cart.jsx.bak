@@ -1,0 +1,602 @@
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Trash2, Plus, Minus, ShoppingBag, ArrowLeft, X, AlertTriangle, ArrowRight } from 'lucide-react';
+import { useToast } from '../components/ToastContext';
+import ConfirmationModal from '../components/ConfirmationModal';
+import api from '../services/api';
+
+export default function Cart() {
+  const navigate = useNavigate();
+  const { toast } = useToast();
+  const [cartItems, setCartItems] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
+  const [validatingStock, setValidatingStock] = useState(false);
+
+  const [confirmModal, setConfirmModal] = useState({
+    isOpen: false,
+    type: 'removeItem',
+    itemId: null,
+    title: '',
+    message: ''
+  });
+
+  const [stockWarningModal, setStockWarningModal] = useState({
+    isOpen: false,
+    items: []
+  });
+
+  useEffect(() => {
+    fetchCart();
+  }, []);
+
+  const getImageUrl = (foto) => {
+    if (!foto) return 'https://via.placeholder.com/150x150/EEEEEE/999999?text=Batik';
+    if (typeof foto === 'string') {
+      if (foto.startsWith('http')) return foto;
+      if (foto.startsWith('/uploads')) return `${import.meta.env.VITE_API_URL || 'http://localhost:3000'}${foto}`;
+      if (foto.includes('uploads')) return `${import.meta.env.VITE_API_URL || 'http://localhost:3000'}/${foto}`;
+      return foto;
+    }
+    return 'https://via.placeholder.com/150x150/EEEEEE/999999?text=Batik';
+  };
+
+  const enrichCartItems = async (items) => {
+    const enrichedItems = await Promise.all(
+      items.map(async (item) => {
+        if (item.nama && item.harga && item.foto) return item;
+
+        try {
+          const res = await api.get('/products');
+          const products = Array.isArray(res.data) ? res.data : res.data.products || [];
+          const product = products.find(p => String(p.id) === String(item.product_id));
+
+          if (!product) return item;
+
+          return { ...item, nama: product.nama, harga: product.harga, foto: product.foto, stok: product.stok, size_stock: product.size_stock };
+        } catch (err) {
+          return item;
+        }
+      })
+    );
+
+    const mergedItems = enrichedItems.reduce((acc, item) => {
+      const key = `${item.product_id}-${item.size || 'nosize'}`;
+      if (acc[key]) {
+        acc[key].quantity += item.quantity;
+        acc[key].mergedIds = acc[key].mergedIds || [acc[key].id];
+        acc[key].mergedIds.push(item.id);
+      } else {
+        acc[key] = { ...item };
+      }
+      return acc;
+    }, {});
+
+    const merged = Object.values(mergedItems);
+
+    for (const item of merged) {
+      if (item.mergedIds && item.mergedIds.length > 1) {
+        const keepId = item.mergedIds[0];
+        const deleteIds = item.mergedIds.slice(1);
+
+        api.put(`/cart/${keepId}`, { quantity: item.quantity })
+          .catch(err => console.warn('Failed to update merged quantity:', err.message));
+
+        for (const id of deleteIds) {
+          api.delete(`/cart/${id}`)
+            .catch(err => {
+              if (err.response?.status !== 404) console.warn(`Failed to delete duplicate ${id}:`, err.message);
+            });
+        }
+        item.id = keepId;
+        delete item.mergedIds;
+      }
+    }
+    return merged;
+  };
+
+  const fetchCart = async () => {
+    try {
+      const userId = localStorage.getItem('user_id') || localStorage.getItem('user_email');
+      const response = await api.get('/cart', {
+        params: userId ? { user_id: userId } : {}
+      });
+
+      const cartData = Array.isArray(response.data)
+        ? response.data
+        : response.data.items || response.data.cart || response.data.data || [];
+
+      if (cartData.length === 0) {
+        setCartItems([]);
+        return;
+      }
+
+      const enrichedData = await enrichCartItems(cartData);
+      setCartItems(enrichedData);
+
+    } catch (err) {
+      if (err.response?.status === 401) {
+        localStorage.clear();
+        navigate('/login');
+        return;
+      }
+      setCartItems([]);
+      toast.error('Gagal Memuat', 'Tidak dapat memuat data keranjang');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const validateStock = async () => {
+    setValidatingStock(true);
+    try {
+      const response = await api.get('/products');
+      const products = Array.isArray(response.data) ? response.data : response.data.products || [];
+      const stockIssues = [];
+
+      for (const cartItem of cartItems) {
+        const product = products.find(p => String(p.id) === String(cartItem.product_id));
+
+        if (!product) {
+          stockIssues.push({ ...cartItem, issue: 'notfound', message: 'Produk tidak ditemukan' });
+          continue;
+        }
+
+        if (cartItem.size && product.size_stock) {
+          let sizeStock = product.size_stock;
+          if (typeof sizeStock === 'string') {
+            try { sizeStock = JSON.parse(sizeStock); } catch (e) { sizeStock = {}; }
+          }
+
+          const stockEntry = Object.entries(sizeStock).find(
+            ([size]) => size.toUpperCase() === cartItem.size.toUpperCase()
+          );
+          const availableStock = stockEntry ? parseInt(stockEntry[1]) || 0 : 0;
+
+          if (availableStock === 0) {
+            stockIssues.push({ ...cartItem, issue: 'outofstock', message: `Stok habis untuk ukuran ${cartItem.size}`, availableStock: 0 });
+          } else if (availableStock < cartItem.quantity) {
+            stockIssues.push({ ...cartItem, issue: 'insufficient', message: `Stok tersisa ${availableStock}`, availableStock });
+          } else if (availableStock <= 3) {
+            stockIssues.push({ ...cartItem, issue: 'lowstock', message: `Stok terbatas! Tersisa ${availableStock}`, availableStock });
+          }
+        } else {
+          const availableStock = parseInt(product.stok || 0);
+
+          if (availableStock === 0) {
+            stockIssues.push({ ...cartItem, issue: 'outofstock', message: 'Stok habis', availableStock: 0 });
+          } else if (availableStock < cartItem.quantity) {
+            stockIssues.push({ ...cartItem, issue: 'insufficient', message: `Stok tersisa ${availableStock}`, availableStock });
+          } else if (availableStock <= 3) {
+            stockIssues.push({ ...cartItem, issue: 'lowstock', message: `Stok terbatas! Tersisa ${availableStock}`, availableStock });
+          }
+        }
+      }
+
+      if (stockIssues.length > 0) {
+        setStockWarningModal({ isOpen: true, items: stockIssues });
+        return false;
+      }
+      return true;
+
+    } catch (err) {
+      toast.error('Gagal Validasi', 'Tidak dapat memvalidasi stok. Silakan coba lagi.');
+      return false;
+    } finally {
+      setValidatingStock(false);
+    }
+  };
+
+  const handleCheckout = async () => {
+    if (cartItems.length === 0) {
+      toast.warning('Keranjang Kosong', 'Tambahkan produk terlebih dahulu');
+      return;
+    }
+    const stockValid = await validateStock();
+    if (stockValid) {
+      navigate('/checkout', { state: { cartItems } });
+    }
+  };
+
+  const handleProceedWithLowStock = () => {
+    setStockWarningModal({ isOpen: false, items: [] });
+    navigate('/checkout', { state: { cartItems } });
+  };
+
+  const handleFixStockIssues = async () => {
+    setStockWarningModal({ isOpen: false, items: [] });
+    const issuesWithProblems = stockWarningModal.items.filter(
+      item => item.issue === 'outofstock' || item.issue === 'insufficient'
+    );
+
+    if (issuesWithProblems.length === 0) return;
+
+    setUpdating(true);
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const item of issuesWithProblems) {
+      try {
+        if (item.issue === 'outofstock') {
+          const idsToDelete = item.mergedIds && item.mergedIds.length > 1 ? item.mergedIds : [item.id];
+          for (const id of idsToDelete) {
+            try { await api.delete(`/cart/${id}`); } catch (e) { }
+          }
+          setCartItems(prev => prev.filter(i => i.id !== item.id));
+          successCount++;
+
+        } else if (item.issue === 'insufficient') {
+          try {
+            if (item.mergedIds && item.mergedIds.length > 1) {
+              await api.put(`/cart/${item.mergedIds[0]}`, { quantity: item.availableStock });
+            } else {
+              await api.put(`/cart/${item.id}`, { quantity: item.availableStock });
+            }
+          } catch (e) { }
+
+          setCartItems(prev => prev.map(i => i.id === item.id ? { ...i, quantity: item.availableStock } : i));
+          successCount++;
+        }
+      } catch (err) {
+        failCount++;
+      }
+    }
+
+    setUpdating(false);
+    await fetchCart();
+
+    if (successCount > 0 && failCount === 0) {
+      toast.success('Selesai', 'Keranjang telah disesuaikan dengan stok tersedia');
+    } else if (successCount > 0 && failCount > 0) {
+      toast.warning('Sebagian Berhasil', `${successCount} item disesuaikan, ${failCount} gagal`);
+    } else if (failCount > 0) {
+      toast.error('Gagal', 'Tidak dapat menyesuaikan keranjang.');
+    }
+  };
+
+  const updateQuantity = async (itemId, newQuantity) => {
+    if (newQuantity < 1) return;
+
+    setUpdating(true);
+    const oldCartItems = [...cartItems];
+    setCartItems(cartItems.map(item =>
+      item.id === itemId ? { ...item, quantity: newQuantity } : item
+    ));
+
+    try {
+      const item = cartItems.find(i => i.id === itemId);
+
+      if (item?.mergedIds && item.mergedIds.length > 1) {
+        await api.put(`/cart/${item.mergedIds[0]}`, { quantity: newQuantity });
+      } else {
+        await api.put(`/cart/${itemId}`, { quantity: newQuantity });
+      }
+    } catch (err) {
+      setCartItems(oldCartItems);
+      toast.error('Gagal', 'Tidak dapat memperbarui jumlah');
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const removeItem = (itemId) => {
+    const item = cartItems.find(i => i.id === itemId);
+    setConfirmModal({
+      isOpen: true,
+      type: 'removeItem',
+      itemId: itemId,
+      title: 'Hapus Pesanan?',
+      message: `Anda yakin ingin menghapus "${item?.nama || 'Item'}" dari keranjang?`
+    });
+  };
+
+  const confirmRemoveItem = async () => {
+    const itemId = confirmModal.itemId;
+    setUpdating(true);
+
+    const itemToRemove = cartItems.find(item => item.id === itemId);
+    setCartItems(prevItems => prevItems.filter(item => item.id !== itemId));
+
+    try {
+      if (itemToRemove?.mergedIds && itemToRemove.mergedIds.length > 1) {
+        for (const id of itemToRemove.mergedIds) {
+          await api.delete(`/cart/${id}`);
+        }
+      } else {
+        await api.delete(`/cart/${itemId}`);
+      }
+    } catch (err) {
+      if (itemToRemove) {
+        setCartItems(prevItems => [...prevItems, itemToRemove]);
+      }
+      toast.error('Gagal', 'Tidak dapat menghapus produk');
+    } finally {
+      setUpdating(false);
+      closeModal();
+    }
+  };
+
+  const clearCart = () => {
+    setConfirmModal({
+      isOpen: true,
+      type: 'clearCart',
+      itemId: null,
+      title: 'Kosongkan Keranjang?',
+      message: `Hapus semua ${cartItems.length} pesanan Anda saat ini?`
+    });
+  };
+
+  const confirmClearCart = async () => {
+    setUpdating(true);
+    const backupItems = [...cartItems];
+    setCartItems([]);
+
+    try {
+      const userId = localStorage.getItem('user_id') || localStorage.getItem('user_email');
+      await api.delete('/cart/clear', { params: { user_id: userId } });
+    } catch (err) {
+      setCartItems(backupItems);
+      toast.error('Gagal', 'Tidak dapat mengosongkan keranjang');
+    } finally {
+      setUpdating(false);
+      closeModal();
+    }
+  };
+
+  const calculateTotal = () => {
+    return cartItems.reduce((sum, item) => {
+      return sum + (parseInt(item.harga || 0) * parseInt(item.quantity || 1));
+    }, 0);
+  };
+
+  const closeModal = () => {
+    setConfirmModal({
+      isOpen: false,
+      type: 'removeItem',
+      itemId: null,
+      title: '',
+      message: ''
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-white pt-24">
+        <div className="w-12 h-12 border-2 border-[#1C1C1C] border-t-transparent animate-spin rounded-full"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white min-h-screen pt-24 pb-20">
+      <ConfirmationModal
+        isOpen={confirmModal.isOpen}
+        onClose={closeModal}
+        onConfirm={() => confirmModal.type === 'removeItem' ? confirmRemoveItem() : confirmClearCart()}
+        title={confirmModal.title}
+        message={confirmModal.message}
+        confirmText="Hapus"
+        cancelText="Batal"
+        type="danger"
+      />
+
+      {/* Stock Warning Modal */}
+      {stockWarningModal.isOpen && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-lg p-8 relative">
+            <div className="mb-8">
+              <h3 className="text-3xl font-black uppercase text-[#1C1C1C] mb-2">Perhatian</h3>
+              <p className="text-gray-500 font-light text-sm">Beberapa koleksi di keranjang Anda mengalami perubahan ketersediaan stok.</p>
+            </div>
+
+            <div className="space-y-4 mb-8 max-h-[50vh] overflow-y-auto hide-scrollbar">
+              {stockWarningModal.items.map((item) => (
+                <div key={item.id} className="flex gap-4 p-4 border border-gray-200 bg-gray-50">
+                  <img src={getImageUrl(item.foto)} alt={item.nama} className="w-16 h-16 object-cover grayscale" />
+                  <div>
+                    <h4 className="font-bold text-[#1C1C1C] text-sm mb-1">{item.nama}</h4>
+                    {item.size && <p className="text-xs text-gray-500 mb-2">UKURAN: {item.size}</p>}
+                    <p className={`text-xs font-bold uppercase tracking-widest ${item.issue === 'outofstock' ? 'text-red-900' : 'text-yellow-600'}`}>
+                      {item.message}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {stockWarningModal.items.some(i => i.issue === 'outofstock' || i.issue === 'insufficient') ? (
+              <div className="space-y-3">
+                <button
+                  onClick={handleFixStockIssues}
+                  disabled={updating}
+                  className="w-full py-4 bg-[#1C1C1C] text-white font-bold uppercase tracking-widest text-sm hover:bg-[#C62828] transition-colors"
+                >
+                  {updating ? 'Memperbarui...' : 'Sesuaikan Otomatis'}
+                </button>
+                <button
+                  onClick={() => setStockWarningModal({ isOpen: false, items: [] })}
+                  className="w-full py-4 border border-gray-200 text-[#1C1C1C] font-bold uppercase tracking-widest text-sm hover:bg-gray-50 transition-colors"
+                >
+                  Kembali Ke Keranjang
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <button
+                  onClick={handleProceedWithLowStock}
+                  className="w-full py-4 bg-[#1C1C1C] text-white font-bold uppercase tracking-widest text-sm hover:bg-[#C62828] transition-colors"
+                >
+                  Lanjutkan Ke Pembayaran
+                </button>
+                <button
+                  onClick={() => setStockWarningModal({ isOpen: false, items: [] })}
+                  className="w-full py-4 border border-gray-200 text-[#1C1C1C] font-bold uppercase tracking-widest text-sm hover:bg-gray-50 transition-colors"
+                >
+                  Kembali Ke Keranjang
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="max-w-7xl mx-auto px-6">
+        <button
+          onClick={() => navigate('/shop')}
+          className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#1C1C1C] hover:text-[#C62828] transition-colors mb-12 group"
+        >
+          <ArrowLeft className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
+          Koleksi Lainnya
+        </button>
+
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-12">
+          <div>
+            <h1 className="text-4xl md:text-5xl font-black uppercase tracking-tight text-[#1C1C1C] mb-2">
+              Tas<br /><span className="text-gray-300">Belanja</span>
+            </h1>
+          </div>
+          {cartItems.length > 0 && (
+            <button
+              onClick={clearCart}
+              disabled={updating}
+              className="text-xs font-bold uppercase tracking-widest text-gray-400 hover:text-[#C62828] transition-colors pb-2"
+            >
+              Kosongkan Tas
+            </button>
+          )}
+        </div>
+
+        {cartItems.length === 0 ? (
+          <div className="py-24 text-center border border-gray-200 bg-gray-50">
+            <ShoppingBag className="w-16 h-16 text-gray-200 mx-auto mb-6" />
+            <h2 className="text-2xl font-black uppercase text-[#1C1C1C] mb-3">Tas Belanja Kosong</h2>
+            <p className="text-gray-500 font-light max-w-sm mx-auto mb-8">Anda belum menambahkan koleksi apapun ke dalam tas belanja.</p>
+            <button
+              onClick={() => navigate('/shop')}
+              className="inline-flex items-center gap-3 px-8 py-4 bg-[#1C1C1C] text-white font-bold uppercase tracking-widest text-sm hover:bg-[#C62828] transition-colors shadow-none"
+            >
+              Mulai Eksplorasi
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          <div className="grid lg:grid-cols-12 gap-12 lg:items-start">
+            <div className="lg:col-span-8 flex flex-col gap-6">
+              {cartItems.map((item) => {
+                const imageUrl = getImageUrl(item.foto);
+                const price = parseInt(item.harga || 0);
+                const quantity = parseInt(item.quantity || 1);
+
+                return (
+                  <div key={item.id} className="group flex flex-col sm:flex-row gap-6 p-6 border border-gray-200 hover:border-[#1C1C1C] transition-colors bg-white relative">
+                    <button
+                      onClick={() => removeItem(item.id)}
+                      disabled={updating}
+                      className="absolute top-4 right-4 text-gray-300 hover:text-[#C62828] transition-colors p-2"
+                      aria-label="Remove item"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+
+                    <div className="w-24 h-32 sm:w-32 sm:h-40 flex-shrink-0 bg-gray-50 overflow-hidden cursor-pointer" onClick={() => navigate(`/product/${item.product_id}`)}>
+                      <img
+                        src={imageUrl}
+                        alt={item.nama || 'Koleksi'}
+                        className="w-full h-full object-cover grayscale opacity-90 group-hover:grayscale-0 group-hover:opacity-100 transition-all duration-500"
+                        onError={(e) => { e.target.src = 'https://via.placeholder.com/150x150/EEEEEE/999999?text=Batik'; }}
+                      />
+                    </div>
+
+                    <div className="flex-1 flex flex-col py-1">
+                      <div className="mb-auto pr-8">
+                        <h3 className="text-lg font-bold text-[#1C1C1C] mb-1 line-clamp-1 group-hover:text-[#C62828] transition-colors">
+                          {item.nama || 'Produk Eksklusif'}
+                        </h3>
+                        {item.size && (
+                          <p className="text-xs font-bold uppercase tracking-widest text-gray-400 mb-4">
+                            Ukuran: <span className="text-[#1C1C1C]">{item.size}</span>
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-end justify-between gap-4 mt-4">
+                        <div className="flex items-center border border-gray-200 bg-gray-50">
+                          <button
+                            onClick={() => updateQuantity(item.id, quantity - 1)}
+                            disabled={quantity <= 1 || updating}
+                            className="w-10 h-10 flex items-center justify-center text-gray-500 hover:text-[#1C1C1C] hover:bg-gray-100 disabled:opacity-30 transition-colors"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="w-12 text-center text-sm font-bold text-[#1C1C1C]">{quantity}</span>
+                          <button
+                            onClick={() => updateQuantity(item.id, quantity + 1)}
+                            disabled={updating}
+                            className="w-10 h-10 flex items-center justify-center text-gray-500 hover:text-[#1C1C1C] hover:bg-gray-100 disabled:opacity-30 transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+
+                        <div className="text-right">
+                          <span className="block text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">Total Sub Item</span>
+                          <span className="text-xl font-bold text-[#1C1C1C]">Rp {(price * quantity).toLocaleString('id-ID')}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* ORDER SUMMARY (Sticky Sidebar) */}
+            <div className="lg:col-span-4 sticky top-28 bg-gray-50 p-8 border border-gray-200">
+              <h3 className="text-xl font-black uppercase text-[#1C1C1C] mb-6 border-b border-gray-200 pb-4">Ringkasan Pemesanan</h3>
+
+              <div className="space-y-4 mb-8">
+                <div className="flex justify-between items-center text-sm">
+                  <span className="text-gray-500 font-medium">Subtotal ({cartItems.length} Produk)</span>
+                  <span className="font-bold text-[#1C1C1C]">Rp {calculateTotal().toLocaleString('id-ID')}</span>
+                </div>
+                <div className="flex justify-between items-center text-sm">
+                  <span className="text-gray-500 font-medium">Pengiriman</span>
+                  <span className="text-xs font-bold uppercase tracking-widest text-gray-400">Dihitung di Checkout</span>
+                </div>
+              </div>
+
+              <div className="border-t border-gray-200 pt-6 mb-8">
+                <div className="flex justify-between items-end">
+                  <span className="text-sm font-bold uppercase tracking-widest text-gray-500">Estimasi Total</span>
+                  <span className="text-3xl font-black text-[#1C1C1C]">Rp {calculateTotal().toLocaleString('id-ID')}</span>
+                </div>
+              </div>
+
+              <button
+                onClick={handleCheckout}
+                disabled={validatingStock || updating}
+                className="w-full flex items-center justify-center gap-3 py-4 bg-[#1C1C1C] text-white font-bold uppercase tracking-widest text-sm hover:bg-[#C62828] transition-colors disabled:opacity-50"
+              >
+                {validatingStock ? (
+                  <span className="font-medium animate-pulse">Memvalidasi...</span>
+                ) : (
+                  <>
+                    Checkout Sekarang
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+
+              <p className="text-xs text-center text-gray-400 mt-6 font-medium">
+                Pajak dan ongkos kirim akan dihitung pada tahap selanjutnya.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+      <style>{`
+        .hide-scrollbar::-webkit-scrollbar { display: none; }
+        .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+      `}</style>
+    </div>
+  );
+}

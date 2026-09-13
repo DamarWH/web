@@ -1,315 +1,63 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate, useLocation } from 'react-router-dom';
-import { ShoppingCart, Minus, Plus, ArrowLeft, Package, Shield, Truck, Ruler, CheckCircle } from 'lucide-react';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
+import { ShoppingBag, Minus, Plus, ArrowLeft, Package, Shield, Truck, Ruler, CheckCircle, ChevronRight, ChevronLeft, Sparkles, Heart } from 'lucide-react';
+import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
 import { useToast } from '../components/ToastContext';
 import ConfirmationModal from '../components/ConfirmationModal';
-import api from '../services/api';
-import axios from 'axios';
+import { productService, cartService, getImageUrl } from '../services/api';
+import AiSizerModal from './SizeRecommendation/AiSizerModal';
 
 export default function ProductDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
-  
+
   const [product, setProduct] = useState(null);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
   const [addingToCart, setAddingToCart] = useState(false);
-  
   const [showSizeModal, setShowSizeModal] = useState(false);
-  const [sizeData, setSizeData] = useState({
-    height: '',
-    weight: '',
-    age: ''
-  });
-  const [recommendedSize, setRecommendedSize] = useState(null);
-  const [loadingSize, setLoadingSize] = useState(false);
-  
-  // State untuk ukuran dan gambar
-  const [selectedSize, setSelectedSize] = useState('');
+  // selectedVariant is now the entire varian object from the DB
+  const [selectedVariant, setSelectedVariant] = useState(null);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
-  
-  // State untuk success modal
   const [showSuccessModal, setShowSuccessModal] = useState(false);
-  
-  // SIZE LABEL MAP - untuk mapping angka ke huruf (jika database pakai angka)
-  const SIZE_LABEL_MAP = {
-    "0": "XS",
-    "1": "S",
-    "2": "M",
-    "3": "L",
-    "4": "XL",
-    "5": "XXL",
-    "6": "XXXL",
-  };
-  
-  // Get available sizes from product.size_stock
-  const rawSizeStock = product?.size_stock || {};
-  
-  console.log('🔍 Raw sizeStock:', rawSizeStock);
-  console.log('🔍 Type of sizeStock:', typeof rawSizeStock);
-  
-  // Parse size_stock jika masih string JSON
-  let parsedSizeStock = rawSizeStock;
-  if (typeof rawSizeStock === 'string') {
-    try {
-      parsedSizeStock = JSON.parse(rawSizeStock);
-      console.log('✅ Parsed sizeStock:', parsedSizeStock);
-    } catch (err) {
-      console.error('❌ Failed to parse size_stock:', err);
-      parsedSizeStock = {};
-    }
-  }
-  
-  console.log('🔍 Final parsedSizeStock:', parsedSizeStock);
-  console.log('🔍 Keys:', Object.keys(parsedSizeStock));
-  
-  // Fungsi untuk normalize ukuran - handle format huruf (S, M, L) atau angka (0, 1, 2)
-  const normalizeSizeKey = (key) => {
-    if (SIZE_LABEL_MAP[key]) {
-      return SIZE_LABEL_MAP[key];
-    }
-    return key.toString().toUpperCase();
-  };
-  
-  const availableSizes = Object.keys(parsedSizeStock).filter(size => {
-    const stock = parseInt(parsedSizeStock[size]) || 0;
-    return stock > 0;
-  });
-  
-  console.log('✅ Available sizes:', availableSizes);
-  
-  // Get stock for selected size - handle both formats
-  const getStockForSize = (label) => {
-    const entry = Object.entries(parsedSizeStock).find(
-      ([k]) => {
-        const normalizedKey = normalizeSizeKey(k);
-        return normalizedKey === label.toUpperCase() || k === label;
-      }
-    );
-    return entry ? parseInt(entry[1]) : 0;
-  };
-  
-  const currentStock = selectedSize ? getStockForSize(selectedSize) : 0;
+
+  // ✅ Baca array varian relasional (bukan size_stock JSON)
+  const variants = product?.varian || [];
+  const currentStock = selectedVariant ? selectedVariant.stok : 0;
 
   useEffect(() => {
     const fetchProduct = async () => {
       try {
-        if (location.state?.product) {
-          console.log("✅ Product data from navigation state:", location.state.product);
-          setProduct(location.state.product);
-          setLoading(false);
-          return;
-        }
-        
-        console.log("🔍 Fetching product with ID:", id);
-        
-        const endpoints = [
-          `/products/${id}`,
-          `/api/products/${id}`,
-          `/products`,
-          `/api/products`
-        ];
-
-        let foundProduct = null;
-
-        for (const endpoint of endpoints) {
-          try {
-            console.log(`📡 Trying endpoint: ${endpoint}`);
-            const res = await api.get(endpoint);
-            
-            if (endpoint.includes(`/${id}`)) {
-              if (res.data) {
-                foundProduct = res.data;
-                console.log("✅ Product found from direct endpoint:", foundProduct.nama);
-                break;
-              }
-            } else {
-              const products = Array.isArray(res.data) ? res.data : res.data.products || [];
-              foundProduct = products.find(p => p.id.toString() === id.toString());
-              
-              if (foundProduct) {
-                console.log("✅ Product found from list:", foundProduct.nama);
-                break;
-              }
-            }
-          } catch (err) {
-            console.log(`❌ Endpoint ${endpoint} failed:`, err.response?.status);
-            continue;
-          }
-        }
-
-        if (foundProduct) {
-          setProduct(foundProduct);
-        } else {
-          console.log("❌ Product not found with ID:", id);
-          setProduct(null);
-        }
-
+        // Ambil detail produk langsung by ID (termasuk varian & foto)
+        const res = await productService.getById(id);
+        setProduct(res.data.product || res.data);
       } catch (err) {
-        console.error("❌ Failed to load product:", err);
-        setProduct(null);
+        console.error("Failed to load product:", err);
       } finally {
         setLoading(false);
       }
     };
-
     fetchProduct();
-  }, [id, location.state]);
+    window.scrollTo(0, 0);
+  }, [id]);
 
-  const handleAddToCart = async () => {
-    const token = localStorage.getItem('token');
-    
-    if (!token) {
-      toast.warning('Login Diperlukan', 'Silakan login terlebih dahulu untuk menambahkan produk ke keranjang');
-      setTimeout(() => navigate('/login'), 1500);
-      return;
+  const handleBuyOnShopee = () => {
+    if (product && product.link_shopee) {
+      window.open(product.link_shopee, '_blank', 'noopener,noreferrer');
+    } else {
+      toast.warning('Tautan Belum Tersedia', 'Tautan Shopee untuk produk ini belum dikonfigurasi admin.');
+      window.open('https://shopee.co.id', '_blank', 'noopener,noreferrer');
     }
-
-    // Validasi ukuran jika produk memiliki size_stock
-    if (Object.keys(parsedSizeStock).length > 0 && !selectedSize) {
-      toast.warning('Pilih Ukuran', 'Mohon pilih ukuran terlebih dahulu');
-      return;
-    }
-
-    // Validasi stok
-    if (Object.keys(parsedSizeStock).length > 0 && currentStock <= 0) {
-      toast.error('Stok Habis', 'Stok ukuran yang dipilih habis');
-      return;
-    }
-
-    setAddingToCart(true);
-    
-    try {
-      const userId = localStorage.getItem('user_id') || localStorage.getItem('user_email') || '';
-      
-      // Persiapkan data sesuai struktur backend Flutter
-      const cartData = {
-        user_id: userId,
-        product_id: product.id.toString(),
-        nama: product.nama || product.name,
-        harga: parseInt(product.harga || product.price),
-        foto: allImages.length > 0 ? allImages[0] : '',
-        size: selectedSize || '',
-        quantity: quantity
-      };
-
-      console.log('🔥 Sending cart data:', cartData);
-
-      // Try multiple cart endpoints
-      const cartEndpoints = ['/cart', '/api/cart'];
-      let success = false;
-
-      for (const endpoint of cartEndpoints) {
-        try {
-          const response = await api.post(endpoint, cartData);
-          console.log('✅ Cart response:', response.data);
-          success = true;
-          break;
-        } catch (err) {
-          console.log(`❌ Endpoint ${endpoint} failed:`, err.response?.data);
-          continue;
-        }
-      }
-
-      if (success) {
-        setShowSuccessModal(true);
-        toast.success('Berhasil!', `Produk berhasil ditambahkan ke keranjang${selectedSize ? ` (Ukuran: ${selectedSize})` : ''}`);
-      } else {
-        throw new Error('Semua cart endpoints gagal');
-      }
-    } catch (err) {
-      console.error('❌ Gagal tambah ke keranjang:', err);
-      toast.error('Gagal', err.response?.data?.message || 'Gagal menambahkan produk ke keranjang');
-    } finally {
-      setAddingToCart(false);
-    }
-  };
-
-  const handleSizeRecommendation = async () => {
-    if (!sizeData.height || !sizeData.weight || !sizeData.age) {
-      toast.warning('Data Tidak Lengkap', 'Mohon isi semua field (tinggi badan, berat badan, dan umur)');
-      return;
-    }
-
-    const height = parseInt(sizeData.height);
-    const weight = parseInt(sizeData.weight);
-    const age = parseInt(sizeData.age);
-
-    if (isNaN(height) || isNaN(weight) || isNaN(age)) {
-      toast.error('Input Tidak Valid', 'Mohon masukkan angka yang valid');
-      return;
-    }
-
-    if (height < 100 || height > 250) {
-      toast.warning('Tinggi Tidak Valid', 'Tinggi badan harus antara 100-250 cm');
-      return;
-    }
-
-    if (weight < 30 || weight > 200) {
-      toast.warning('Berat Tidak Valid', 'Berat badan harus antara 30-200 kg');
-      return;
-    }
-
-    if (age < 10 || age > 100) {
-      toast.warning('Umur Tidak Valid', 'Umur harus antara 10-100 tahun');
-      return;
-    }
-
-    setLoadingSize(true);
-    
-    try {
-      console.log('📡 Requesting size recommendation:', { weight, age, height });
-      
-      const response = await axios.post('https://knnpp-production.up.railway.app/predict', {
-        weight: weight,
-        age: age,
-        height: height
-      });
-      
-      console.log('✅ Size recommendation response:', response.data);
-      
-      if (response.data && response.data.recommended_size) {
-        setRecommendedSize(response.data.recommended_size);
-        toast.success('Rekomendasi Didapat!', `Ukuran yang cocok untuk Anda: ${response.data.recommended_size}`);
-      } else {
-        toast.error('Gagal', 'Gagal mendapatkan rekomendasi ukuran. Respons tidak valid.');
-      }
-    } catch (err) {
-      console.error('❌ Gagal mendapatkan rekomendasi ukuran:', err);
-      toast.error('Error', 'Gagal mendapatkan rekomendasi ukuran. Silakan coba lagi.');
-    } finally {
-      setLoadingSize(false);
-    }
-  };
-
-  const handleCloseSizeModal = () => {
-    setShowSizeModal(false);
-    setRecommendedSize(null);
-    setSizeData({ height: '', weight: '', age: '' });
-  };
-
-  const handleSuccessModalClose = () => {
-    setShowSuccessModal(false);
-  };
-
-  const handleGoToCart = () => {
-    setShowSuccessModal(false);
-    navigate('/cart');
-  };
-
-  const handleContinueShopping = () => {
-    setShowSuccessModal(false);
-    navigate('/shop');
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center pt-20 bg-white">
-        <div className="text-center">
-          <div className="inline-block w-12 h-12 border-4 border-red-900 border-t-transparent rounded-full animate-spin mb-4"></div>
-          <p className="text-gray-600">Memuat produk...</p>
+      <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF]">
+        <div className="flex flex-col items-center gap-6">
+          <div className="w-12 h-12 border border-[#8B1E1E] border-t-transparent animate-spin rounded-full"></div>
+          <p className="text-[10px] font-black uppercase tracking-[0.5em] text-gray-400">Memuat Mahakarya</p>
         </div>
       </div>
     );
@@ -317,476 +65,222 @@ export default function ProductDetail() {
 
   if (!product) {
     return (
-      <div className="min-h-screen flex items-center justify-center pt-20 bg-white">
-        <div className="text-center max-w-md px-6">
-          <div className="w-20 h-20 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <Package className="w-10 h-10 text-red-900" />
-          </div>
-          <p className="text-xl text-gray-900 font-semibold mb-2">Produk tidak ditemukan</p>
-          <p className="text-gray-600 mb-4">Produk yang Anda cari tidak tersedia atau API backend sedang bermasalah</p>
-          <p className="text-sm text-red-600 mb-6">Error: API endpoint tidak merespons (404)</p>
-          <button
-            onClick={() => navigate('/shop')}
-            className="px-6 py-3 bg-red-900 text-white font-semibold rounded-lg hover:bg-red-800 transition inline-flex items-center gap-2"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            Kembali ke Shop
-          </button>
+      <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF] pt-24 text-center px-6">
+        <div className="max-w-md">
+          <h1 className="text-4xl font-black uppercase tracking-tighter mb-4 italic">Mahakarya Tidak Ditemukan.</h1>
+          <button onClick={() => navigate('/shop')} className="text-[10px] font-black uppercase tracking-[0.5em] text-[#8B1E1E] border-b border-[#8B1E1E] pb-2">Kembali ke Galeri</button>
         </div>
       </div>
     );
   }
 
-  // Determine image URL
-  let imageUrl = null;
-  let allImages = [];
-  
-  if (product.foto) {
-    const url = product.foto.startsWith('http') 
-      ? product.foto 
-      : `http://103.175.219.112:3000${product.foto}`;
-    allImages.push(url);
-  }
-  
-  if (product.images && product.images.length > 0) {
-    product.images.forEach(img => {
-      if (img.image_url) {
-        const url = img.image_url.startsWith('http')
-          ? img.image_url
-          : `http://103.175.219.112:3000${img.image_url}`;
-        allImages.push(url);
-      }
+  // ✅ Baca array foto_produk relasional (bukan legacy product.images)
+  const allImages = [];
+  if (product.foto_utama) allImages.push(getImageUrl(product.foto_utama));
+  if (product.foto_produk?.length > 0) {
+    product.foto_produk.forEach(img => {
+      if (img.url_gambar && !img.is_utama) allImages.push(getImageUrl(img.url_gambar));
     });
   }
-  
-  if (allImages.length === 0) {
-    allImages.push('https://via.placeholder.com/600x600/7f1d1d/ffffff?text=Batik+Sekarniti');
-  }
-  
-  imageUrl = allImages[currentImageIndex] || allImages[0];
+  // Backward compat untuk foto lama
+  if (allImages.length === 0 && product.foto) allImages.push(getImageUrl(product.foto));
+  if (allImages.length === 0) allImages.push('https://placehold.co/1200x1200/FAF9F6/8B1E1E?text=Collection');
 
-  const handleNextImage = () => {
-    setCurrentImageIndex((prev) => (prev + 1) % allImages.length);
-  };
-
-  const handlePrevImage = () => {
-    setCurrentImageIndex((prev) => (prev - 1 + allImages.length) % allImages.length);
-  };
+  const imageUrl = allImages[currentImageIndex];
 
   return (
-    <div className="bg-white pt-20 min-h-screen">
-      {/* Success Modal */}
-      <ConfirmationModal
-        isOpen={showSuccessModal}
-        onClose={handleSuccessModalClose}
-        onConfirm={handleGoToCart}
-        title="Berhasil Ditambahkan! 🎉"
-        message={`Produk ${product.nama} telah ditambahkan ke keranjang${selectedSize ? ` dengan ukuran ${selectedSize}` : ''}.`}
-        confirmText="Lihat Keranjang"
-        cancelText="Lanjut Belanja"
-        type="info"
-      />
+    <div className="min-h-screen bg-[#FFFFFF] selection:bg-[#8B1E1E]/10 flex flex-col lg:flex-row pt-20 lg:pt-24 overflow-hidden">
 
-      <div className="max-w-7xl mx-auto px-6 py-12">
-        
-        <button
-          onClick={() => navigate('/shop')}
-          className="flex items-center gap-2 text-gray-600 hover:text-red-900 transition mb-8 group"
-        >
-          <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-          Kembali ke Shop
-        </button>
+      
+      {/* 1. LEFT: CINEMATIC GALLERY */}
+      <section className="lg:w-[60%] h-[70vh] lg:h-[calc(100vh-6rem)] sticky top-20 lg:top-24 bg-[#1C1C1C] overflow-hidden group">
 
-        <div className="grid md:grid-cols-2 gap-12">
-          
-          {/* IMAGE SLIDER */}
-          <div className="relative aspect-square bg-gray-100 rounded-2xl overflow-hidden shadow-lg group">
-            <img
-              src={imageUrl}
-              alt={product.nama}
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                console.error('❌ Image failed to load:', imageUrl);
-                e.target.src = 'https://via.placeholder.com/600x600/7f1d1d/ffffff?text=Batik+Sekarniti';
-              }}
+         <AnimatePresence mode="wait">
+            <motion.img
+               key={imageUrl}
+               src={imageUrl}
+               initial={{ opacity: 0, scale: 1.1 }}
+               animate={{ opacity: 1, scale: 1 }}
+               exit={{ opacity: 0, scale: 0.95 }}
+               transition={{ duration: 1.2, ease: "easeOut" }}
+               className="w-full h-full object-contain opacity-90 p-4 lg:p-12"
+               alt={product.nama}
             />
-            
-            {/* Navigation Arrows - hanya muncul jika ada lebih dari 1 gambar */}
-            {allImages.length > 1 && (
-              <>
-                <button
-                  onClick={handlePrevImage}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 hover:bg-white rounded-full flex items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
+         </AnimatePresence>
+
+         <div className="absolute inset-0 bg-gradient-to-t from-[#1C1C1C]/60 via-transparent to-transparent"></div>
+
+         {/* Navigation Arrows */}
+         {allImages.length > 1 && (
+            <div className="absolute inset-0 flex items-center justify-between px-10 opacity-0 group-hover:opacity-100 transition-opacity duration-500">
+               <button onClick={() => setCurrentImageIndex((prev) => (prev - 1 + allImages.length) % allImages.length)} className="p-4 bg-white/10 backdrop-blur-xl border border-white/20 text-white rounded-full hover:bg-white hover:text-black transition-all">
+                  <ChevronLeft size={24} />
+               </button>
+               <button onClick={() => setCurrentImageIndex((prev) => (prev + 1) % allImages.length)} className="p-4 bg-white/10 backdrop-blur-xl border border-white/20 text-white rounded-full hover:bg-white hover:text-black transition-all">
+                  <ChevronRight size={24} />
+               </button>
+            </div>
+         )}
+
+         {/* Thumbnails */}
+         <div className="absolute bottom-10 left-10 flex gap-4 overflow-x-auto p-2 no-scrollbar">
+            {allImages.map((img, idx) => (
+                <button 
+                   key={idx} 
+                   onClick={() => setCurrentImageIndex(idx)}
+                   className={`w-16 h-20 flex-shrink-0 border-2 transition-all duration-500 overflow-hidden ${currentImageIndex === idx ? 'border-[#D4AF37] scale-110' : 'border-transparent opacity-40 hover:opacity-100'}`}
                 >
-                  <svg className="w-6 h-6 text-gray-800" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                  </svg>
+                   <img src={img} className="w-full h-full object-contain bg-black/20" />
                 </button>
-                
-                <button
-                  onClick={handleNextImage}
-                  className="absolute right-4 top-1/2 -translate-y-1/2 w-10 h-10 bg-white/90 hover:bg-white rounded-full flex items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 transition-opacity"
-                >
-                  <svg className="w-6 h-6 text-gray-800" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                  </svg>
-                </button>
+            ))}
+         </div>
 
-                {/* Image Indicators */}
-                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2">
-                  {allImages.map((_, index) => (
-                    <button
-                      key={index}
-                      onClick={() => setCurrentImageIndex(index)}
-                      className={`w-2 h-2 rounded-full transition-all ${
-                        index === currentImageIndex 
-                          ? 'bg-white w-8' 
-                          : 'bg-white/50 hover:bg-white/75'
-                      }`}
-                    />
-                  ))}
-                </div>
-              </>
-            )}
+         {/* Badge */}
+         <div className="absolute top-10 right-10 flex flex-col items-end gap-3">
+            <span className="px-6 py-2 bg-white text-[#1C1C1C] text-[10px] font-bold uppercase tracking-widest rounded-sm shadow-2xl">
+               {product.nama_kategori || product.category || 'Original'}
+            </span>
+         </div>
+      </section>
 
-            {/* Image Counter */}
-            {allImages.length > 1 && (
-              <div className="absolute top-4 right-4 bg-black/50 text-white px-3 py-1 rounded-full text-sm font-medium">
-                {currentImageIndex + 1} / {allImages.length}
-              </div>
-            )}
-          </div>
+      {/* 2. RIGHT: ELEGANT DETAILS */}
+      <section className="lg:w-[40%] px-8 lg:px-16 py-12 lg:py-20 flex flex-col justify-center bg-white border-l border-[#E5E5E5] overflow-y-auto">
 
-          <div className="space-y-6">
-            <div>
-              <div className="inline-block px-3 py-1 bg-red-100 text-red-900 text-sm font-semibold rounded-full mb-4">
-                {product.kategori || product.category_name || 'Batik'}
-              </div>
-              <h1 className="text-4xl font-bold text-gray-900 mb-3">{product.nama}</h1>
-              <p className="text-3xl font-bold text-red-900">
-                Rp {Number(product.harga).toLocaleString('id-ID')}
-              </p>
-            </div>
+         <motion.div
+           initial={{ opacity: 0, y: 30 }}
+           animate={{ opacity: 1, y: 0 }}
+           transition={{ duration: 1 }}
+           className="max-w-xl mx-auto w-full"
+         >
+            <Link 
+               to="/shop" 
+               className="inline-flex items-center gap-3 px-5 py-2.5 bg-gray-50 border border-gray-100 rounded-full text-[10px] font-black uppercase tracking-[0.2em] text-gray-900 hover:bg-[#8B1E1E] hover:text-white hover:border-[#8B1E1E] transition-all duration-500 mb-10 shadow-sm"
+            >
+               <ArrowLeft size={12} strokeWidth={3} /> Kembali ke Galeri
+            </Link>
 
-            <div className="border-t border-b py-6 space-y-4">
-              <div className="flex items-center gap-3">
-                <Package className="w-5 h-5 text-gray-600" />
-                <span className="text-gray-700">
-                  {Object.keys(parsedSizeStock).length > 0 ? (
-                    selectedSize ? (
-                      <>Stok ukuran {selectedSize}: <strong className="text-gray-900">{currentStock}</strong> unit</>
-                    ) : (
-                      <em className="text-gray-500">Pilih ukuran untuk melihat stok</em>
-                    )
-                  ) : (
-                    <>Stok: <strong className="text-gray-900">{product.stok}</strong> unit</>
-                  )}
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <Shield className="w-5 h-5 text-gray-600" />
-                <span className="text-gray-700">100% Batik Original</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <Truck className="w-5 h-5 text-gray-600" />
-                <span className="text-gray-700">Pengiriman ke seluruh Indonesia</span>
-              </div>
-            </div>
 
-            <div>
-              <h3 className="font-bold text-gray-900 mb-2">Deskripsi Produk</h3>
-              <p className="text-gray-700 leading-relaxed">
-                {product.deskripsi || 'Batik tulis berkualitas tinggi dengan motif khas yang indah dan penuh makna. Setiap produk dikerjakan dengan teliti oleh pengrajin berpengalaman untuk menghasilkan batik original yang tahan lama.'}
-              </p>
-            </div>
+            <header className="space-y-4 mb-10">
+               <motion.span 
+                  initial={{ letterSpacing: "1em", opacity: 0 }}
+                  animate={{ letterSpacing: "0.2em", opacity: 1 }}
+                  transition={{ duration: 1 }}
+                  className="text-[#D4AF37] text-[10px] md:text-xs font-black uppercase tracking-[0.2em] block"
+               >
+                  Seri Buatan Tangan
+               </motion.span>
 
-            {/* PILIH UKURAN - hanya tampil jika produk memiliki size_stock */}
-            {Object.keys(parsedSizeStock).length > 0 && (
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <label className="block font-bold text-gray-900">Pilih Ukuran</label>
-                  <button
-                    onClick={() => setShowSizeModal(true)}
-                    className="text-sm text-red-900 hover:text-red-800 font-semibold flex items-center gap-1"
-                  >
-                    <Ruler className="w-4 h-4" />
-                    Panduan Ukuran AI
-                  </button>
-                </div>
-                
-                <div className="grid grid-cols-4 gap-2">
-                  {Object.entries(parsedSizeStock).map(([size, stock]) => {
-                    const stockNum = parseInt(stock) || 0;
-                    const sizeLabel = normalizeSizeKey(size);
-                    const isAvailable = stockNum > 0;
-                    const isSelected = selectedSize.toUpperCase() === sizeLabel;
-                    const isLowStock = stockNum > 0 && stockNum <= 5;
-                    
-                    return (
-                      <button
-                        key={size}
-                        onClick={() => {
-                          if (isAvailable) {
-                            setSelectedSize(sizeLabel);
-                            setQuantity(1);
-                          }
-                        }}
-                        disabled={!isAvailable}
-                        className={`relative py-3 px-4 border-2 rounded-lg font-semibold transition ${
-                          isSelected
-                            ? 'border-red-900 bg-red-900 text-white shadow-lg'
-                            : isAvailable
-                            ? 'border-gray-300 hover:border-red-900 text-gray-700 hover:text-red-900 hover:bg-red-50'
-                            : 'border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="flex flex-col items-center">
-                          <span className="text-lg">{sizeLabel}</span>
-                          <span className={`text-xs mt-1 ${
-                            isSelected 
-                              ? 'text-white/80' 
-                              : isAvailable 
-                              ? isLowStock 
-                                ? 'text-orange-600' 
-                                : 'text-gray-500'
-                              : 'text-gray-400'
-                          }`}>
-                            {isAvailable ? `Stok: ${stockNum}` : 'Habis'}
-                          </span>
-                        </div>
-                        
-                        {isLowStock && isAvailable && !isSelected && (
-                          <div className="absolute -top-1 -right-1 w-3 h-3 bg-orange-500 rounded-full animate-pulse"></div>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-                
-                {selectedSize && (
-                  <p className="text-sm text-green-600 mt-3 flex items-center gap-1 font-medium">
-                    <CheckCircle className="w-4 h-4" />
-                    Ukuran {selectedSize} dipilih (Stok: {currentStock})
+               <h1 className="text-3xl md:text-5xl font-bold text-[#1C1C1C] uppercase tracking-tight leading-tight">
+                  {product.nama}
+               </h1>
+               <p className="text-2xl font-bold text-[#8B1E1E]">
+                  Rp {Number(product.harga).toLocaleString('id-ID')}
+               </p>
+            </header>
+
+
+            <div className="space-y-8">
+
+               {/* Description */}
+               <div className="space-y-6 text-gray-500 font-light leading-relaxed text-sm lg:text-base">
+                  <p className="first-letter:text-4xl first-letter:font-black first-letter:text-[#1C1C1C] first-letter:mr-3 first-letter:float-left">
+                     {product.deskripsi || 'Batik tulis berkualitas tinggi dengan motif khas yang indah dan penuh makna. Setiap produk dikerjakan dengan teliti oleh pengrajin berpengalaman untuk menghasilkan batik original yang tahan lama.'}
                   </p>
-                )}
-              </div>
-            )}
+               </div>
 
-            <div>
-              <label className="block font-bold text-gray-900 mb-3">Jumlah</label>
-              <div className="flex items-center gap-4">
-                <button
-                  onClick={() => setQuantity(Math.max(1, quantity - 1))}
-                  disabled={quantity <= 1}
-                  className="w-10 h-10 border border-gray-300 rounded-lg hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center transition"
-                >
-                  <Minus className="w-4 h-4" />
-                </button>
-                <span className="text-xl font-bold text-gray-900 w-12 text-center">{quantity}</span>
-                <button
-                  onClick={() => {
-                    const maxAvailable = Object.keys(parsedSizeStock).length > 0 ? currentStock : (product.stok || 999);
-                    setQuantity(Math.min(maxAvailable, quantity + 1));
-                  }}
-                  disabled={
-                    Object.keys(parsedSizeStock).length > 0 
-                      ? quantity >= currentStock || currentStock === 0
-                      : quantity >= (product.stok || 999)
-                  }
-                  className="w-10 h-10 border border-gray-300 rounded-lg hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center transition"
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              </div>
-              {Object.keys(parsedSizeStock).length > 0 && selectedSize && (
-                <p className="text-xs text-gray-500 mt-2">
-                  Maksimal {currentStock} unit untuk ukuran {selectedSize}
-                </p>
-              )}
-            </div>
+               {/* ✅ Size Selection dari tabel produk_varian */}
+               {variants.length > 0 && (
+                  <div className="space-y-8 pt-10 border-t border-[#E5E5E5]">
+                     <div className="flex items-center justify-between">
+                        <label className="text-[10px] font-black uppercase tracking-[0.3em] text-[#1C1C1C]">Pilih Ukuran</label>
+                        <button onClick={() => setShowSizeModal(true)} className="flex items-center gap-3 text-[10px] font-black uppercase tracking-[0.2em] text-[#8B1E1E] group">
+                           <Ruler size={14} className="group-hover:rotate-12 transition-transform" /> Rekomendasi ukuran
+                        </button>
+                     </div>
+                     <div className="grid grid-cols-4 gap-4">
+                        {variants.map((v) => {
+                           const isAvailable = v.stok > 0;
+                           const isSelected = selectedVariant?.id === v.id;
+                           return (
+                              <button
+                                 key={v.id}
+                                 onClick={() => isAvailable && setSelectedVariant(isSelected ? null : v)}
+                                 disabled={!isAvailable}
+                                 className={`py-4 border text-[10px] font-black transition-all duration-500 ${isSelected ? 'bg-[#1C1C1C] border-[#1C1C1C] text-white shadow-xl translate-y-[-4px]' : isAvailable ? 'bg-white border-gray-200 text-[#1C1C1C] hover:border-[#1C1C1C]' : 'bg-gray-50 border-gray-100 text-gray-300 cursor-not-allowed uppercase'}`}
+                              >
+                                 {v.ukuran}
+                                 <span className="block text-[10px] font-normal opacity-50 mt-1">{isAvailable ? `Stok: ${v.stok}` : 'Habis'}</span>
+                              </button>
+                           );
+                        })}
+                     </div>
+                  </div>
+               )}
 
-            <div className="bg-gray-50 p-6 rounded-xl">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-gray-600">Subtotal</span>
-                <span className="text-2xl font-bold text-gray-900">
-                  Rp {(Number(product.harga) * quantity).toLocaleString('id-ID')}
-                </span>
-              </div>
-              {selectedSize && (
-                <div className="flex items-center justify-between text-sm pt-2 border-t">
-                  <span className="text-gray-600">Ukuran dipilih:</span>
-                  <span className="font-bold text-red-900">{selectedSize}</span>
-                </div>
-              )}
-            </div>
-
-            <button
-              onClick={handleAddToCart}
-              disabled={
-                addingToCart || 
-                (Object.keys(parsedSizeStock).length > 0 && (!selectedSize || currentStock === 0)) ||
-                (Object.keys(parsedSizeStock).length === 0 && product.stok === 0)
-              }
-              className="w-full py-4 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 shadow-lg hover:shadow-xl"
-            >
-              <ShoppingCart className="w-5 h-5" />
-              {addingToCart 
-                ? 'Menambahkan...' 
-                : Object.keys(parsedSizeStock).length > 0
-                  ? !selectedSize 
-                    ? 'Pilih Ukuran Dulu' 
-                    : currentStock === 0 
-                      ? 'Stok Habis' 
-                      : 'Tambah ke Keranjang'
-                  : product.stok === 0 
-                    ? 'Stok Habis' 
-                    : 'Tambah ke Keranjang'
-              }
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {showSizeModal && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-6 animate-fadeIn">
-          <div className="bg-white rounded-2xl max-w-md w-full p-8 relative animate-slideUp shadow-2xl">
-            <button
-              onClick={handleCloseSizeModal}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 transition"
-            >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            </button>
-
-            <div className="text-center mb-6">
-              <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Ruler className="w-8 h-8 text-red-900" />
-              </div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-2">Rekomendasi Ukuran AI</h2>
-              <p className="text-gray-600">Masukkan data Anda untuk mendapatkan rekomendasi ukuran yang tepat menggunakan AI</p>
-            </div>
-
-            {!recommendedSize ? (
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-900 mb-2">
-                    Tinggi Badan (cm)
-                  </label>
-                  <input
-                    type="number"
-                    value={sizeData.height}
-                    onChange={(e) => setSizeData({ ...sizeData, height: e.target.value })}
-                    placeholder="Contoh: 170"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                    min="100"
-                    max="250"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Rentang: 100-250 cm</p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-900 mb-2">
-                    Berat Badan (kg)
-                  </label>
-                  <input
-                    type="number"
-                    value={sizeData.weight}
-                    onChange={(e) => setSizeData({ ...sizeData, weight: e.target.value })}
-                    placeholder="Contoh: 65"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                    min="30"
-                    max="200"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Rentang: 30-200 kg</p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-900 mb-2">
-                    Umur (tahun)
-                  </label>
-                  <input
-                    type="number"
-                    value={sizeData.age}
-                    onChange={(e) => setSizeData({ ...sizeData, age: e.target.value })}
-                    placeholder="Contoh: 25"
-                    className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                    min="10"
-                    max="100"
-                  />
-                  <p className="text-xs text-gray-500 mt-1">Rentang: 10-100 tahun</p>
-                </div>
-
-                <button
-                  onClick={handleSizeRecommendation}
-                  disabled={loadingSize}
-                  className="w-full py-3 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
-                >
-                  {loadingSize ? (
-                    <span className="flex items-center justify-center gap-2">
-                      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                      Memproses...
-                    </span>
-                  ) : (
-                    'Dapatkan Rekomendasi'
-                  )}
-                </button>
-              </div>
-            ) : (
-              <div className="text-center">
-                <div className="bg-green-50 border-2 border-green-500 rounded-xl p-8 mb-6">
-                  <p className="text-gray-600 mb-2">Ukuran yang direkomendasikan:</p>
-                  <p className="text-5xl font-bold text-green-600 mb-4">{recommendedSize}</p>
-                  <div className="bg-white rounded-lg p-4 text-left">
-                    <p className="text-sm text-gray-600 mb-1">
-                      <strong>Tinggi:</strong> {sizeData.height} cm
-                    </p>
-                    <p className="text-sm text-gray-600 mb-1">
-                      <strong>Berat:</strong> {sizeData.weight} kg
-                    </p>
-                    <p className="text-sm text-gray-600">
-                      <strong>Umur:</strong> {sizeData.age} tahun
-                    </p>
+               {/* Actions */}
+                <div className="space-y-8 pt-10 border-t border-[#E5E5E5]">
+                  <div className="flex flex-col sm:flex-row gap-4">
+                     <button
+                        onClick={handleBuyOnShopee}
+                        className="flex-1 py-6 text-[10px] font-black uppercase tracking-[0.4em] transition-all duration-500 shadow-2xl relative overflow-hidden group bg-gradient-to-r from-[#EE4D2D] to-[#FF5722] hover:from-[#F4511E] hover:to-[#E64A19] text-white rounded-sm"
+                     >
+                        <div className="flex items-center justify-center gap-4">
+                           <ShoppingBag size={14} /> Beli di Shopee
+                        </div>
+                     </button>
+                     <button className="p-6 bg-white border border-gray-200 text-[#1C1C1C] hover:bg-[#8B1E1E] hover:text-white transition-all duration-500 group rounded-sm">
+                        <Heart size={18} className="group-hover:scale-125 transition-transform" />
+                     </button>
                   </div>
                 </div>
 
-                <div className="space-y-3">
-                  <button
-                    onClick={() => {
-                      setSelectedSize(recommendedSize);
-                      handleCloseSizeModal();
-                      toast.success('Ukuran Dipilih', `Ukuran ${recommendedSize} telah dipilih berdasarkan rekomendasi AI`);
-                    }}
-                    className="w-full py-3 bg-green-600 text-white font-bold rounded-xl hover:bg-green-700 transition shadow-lg"
-                  >
-                    Pilih Ukuran {recommendedSize}
-                  </button>
-                  
-                  <button
-                    onClick={handleCloseSizeModal}
-                    className="w-full py-3 bg-gray-200 text-gray-700 font-bold rounded-xl hover:bg-gray-300 transition"
-                  >
-                    Tutup
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+               {/* Trust Badges */}
+               <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 py-10 border-t border-[#E5E5E5]">
+                  <div className="flex flex-col items-center gap-4 text-center">
+                     <Shield size={20} className="text-[#D4AF37]" />
+                     <p className="text-[8px] font-black uppercase tracking-widest text-gray-400">Batik Otentik</p>
+                  </div>
+                  <div className="flex flex-col items-center gap-4 text-center">
+                     <Package size={20} className="text-[#D4AF37]" />
+                     <p className="text-[8px] font-black uppercase tracking-widest text-gray-400">Kemasan Ramah Lingkungan</p>
+                  </div>
+                  <div className="flex flex-col items-center gap-4 text-center">
+                     <Truck size={20} className="text-[#D4AF37]" />
+                     <p className="text-[8px] font-black uppercase tracking-widest text-gray-400">Pengiriman Global</p>
+                  </div>
+               </div>
+            </div>
+         </motion.div>
+      </section>
 
-      <style>{`
-        @keyframes fadeIn {
-          from { opacity: 0; }
-          to { opacity: 1; }
-        }
-        @keyframes slideUp {
-          from { opacity: 0; transform: translateY(20px); }
-          to { opacity: 1; transform: translateY(0); }
-        }
-        .animate-fadeIn { animation: fadeIn 0.2s ease-out; }
-        .animate-slideUp { animation: slideUp 0.3s ease-out; }
-      `}</style>
+      {/* Success Modal */}
+      <ConfirmationModal
+        isOpen={showSuccessModal}
+        onClose={() => setShowSuccessModal(false)}
+        onConfirm={() => navigate('/cart')}
+        title="Ditambahkan ke Koleksi" 
+        message={`${product.nama_produk || product.nama} telah masuk ke keranjang belanja Anda.`}
+        confirmText="Lihat Keranjang" 
+        cancelText="Lanjut Belanja" 
+        type="info" 
+      />
+
+      {/* AI Sizer */}
+      <AiSizerModal
+        isOpen={showSizeModal}
+        onClose={() => setShowSizeModal(false)}
+        onSuccess={(predictedSize) => {
+          // Find the matching variant by size label
+          const matched = variants.find(v => v.ukuran.toUpperCase() === predictedSize.toUpperCase());
+          if (matched && matched.stok > 0) {
+            setSelectedVariant(matched);
+            toast.success('Ukuran Diprediksi', `Ukuran yang sempurna: ${predictedSize}`);
+          } else {
+            toast.warning('Ukuran Tidak Tersedia', `Ukuran ${predictedSize} sedang habis stok.`);
+          }
+          setShowSizeModal(false);
+        }}
+      />
     </div>
   );
 }

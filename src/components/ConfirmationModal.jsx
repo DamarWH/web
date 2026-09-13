@@ -1,102 +1,130 @@
 // src/components/ConfirmationModal.jsx
-import { X, AlertTriangle } from 'lucide-react';
+import { X, AlertTriangle, CheckCircle } from 'lucide-react';
 
-export default function ConfirmationModal({ 
-  isOpen, 
-  onClose, 
-  onConfirm, 
-  title, 
+export default function ConfirmationModal({
+  isOpen,
+  onClose,
+  onConfirm,
+  title,
   message,
-  confirmText = "OK",
-  cancelText = "Cancel",
-  type = "danger" // danger, warning, info
+  confirmText = 'Konfirmasi',
+  cancelText = 'Batal',
+  type = 'danger' // 'danger'|'info'|'success'|'warning'
 }) {
   if (!isOpen) return null;
-
-  const getColors = () => {
-    switch(type) {
+  const getStyleConfig = () => {
+    switch (type) {
       case 'danger':
         return {
-          icon: 'bg-red-100 text-red-600',
-          button: 'bg-red-900 hover:bg-red-800'
+          icon: <AlertTriangle className="w-8 h-8 text-red-500" />,
+          bg: 'bg-red-500/10',
+          border: 'border-red-500/20',
+          buttonBg: 'bg-red-600 hover:bg-red-700',
+          buttonText: 'text-white',
+          glow: 'bg-red-500/20'
+        };
+      case 'success':
+        return {
+          icon: <CheckCircle className="w-8 h-8 text-emerald-500" />,
+          bg: 'bg-emerald-500/10',
+          border: 'border-emerald-500/20',
+          buttonBg: 'bg-emerald-600 hover:bg-emerald-700',
+          buttonText: 'text-white',
+          glow: 'bg-emerald-500/20'
         };
       case 'warning':
         return {
-          icon: 'bg-yellow-100 text-yellow-600',
-          button: 'bg-yellow-600 hover:bg-yellow-700'
+          icon: <AlertTriangle className="w-8 h-8 text-amber-500" />,
+          bg: 'bg-amber-500/10',
+          border: 'border-amber-500/20',
+          buttonBg: 'bg-amber-500 hover:bg-amber-600',
+          buttonText: 'text-white',
+          glow: 'bg-amber-500/20'
         };
+      case 'info':
       default:
         return {
-          icon: 'bg-blue-100 text-blue-600',
-          button: 'bg-blue-600 hover:bg-blue-700'
+          icon: <CheckCircle className="w-8 h-8 text-[#D4AF37]" />,
+          bg: 'bg-[#D4AF37]/5',
+          border: 'border-[#D4AF37]/20',
+          buttonBg: 'bg-[#1C1C1C] hover:bg-[#8B1E1E]',
+          buttonText: 'text-white',
+          glow: 'bg-[#D4AF37]/10'
         };
     }
   };
 
-  const colors = getColors();
-
-  const handleConfirm = () => {
-    onConfirm();
-    onClose();
-  };
+  const config = getStyleConfig();
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      {/* Backdrop */}
-      <div 
-        className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-        onClick={onClose}
+    <>
+      {/* Overlay */}
+      <div
+        className="fixed inset-0 bg-black/40 backdrop-blur-sm z-[60] animate-fade-in" onClick={onClose}
       />
-      
+
       {/* Modal */}
-      <div className="relative bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-scale-in">
-        {/* Icon */}
-        <div className={`w-12 h-12 ${colors.icon} rounded-full flex items-center justify-center mx-auto mb-4`}>
-          <AlertTriangle className="w-6 h-6" />
-        </div>
+      <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 pointer-events-none">
+        <div
+          className="bg-[#FFFFFF] rounded-sm shadow-[0_40px_100px_-20px_rgba(0,0,0,0.4)] max-w-sm w-full p-10 pointer-events-auto relative border border-[#E5E5E5] animate-scale-up overflow-hidden" onClick={(e) => e.stopPropagation()}
+        >
+          {/* Decorative Glow */}
+          <div className={`absolute -top-20 -right-20 w-40 h-40 rounded-full blur-3xl pointer-events-none ${config.glow}`} />
 
-        {/* Title */}
-        <h3 className="text-xl font-bold text-gray-900 text-center mb-2">
-          {title}
-        </h3>
-
-        {/* Message */}
-        <p className="text-gray-600 text-center mb-6">
-          {message}
-        </p>
-
-        {/* Actions */}
-        <div className="flex gap-3">
+          {/* Close button */}
           <button
             onClick={onClose}
-            className="flex-1 px-4 py-3 border-2 border-gray-300 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 transition"
-          >
-            {cancelText}
+            className="absolute top-4 right-4 text-black/30 hover:text-black/70 transition-colors p-2 rounded-full hover:bg-black/5 z-10">
+            <X className="w-4 h-4" />
           </button>
-          <button
-            onClick={handleConfirm}
-            className={`flex-1 px-4 py-3 ${colors.button} text-white font-semibold rounded-xl transition shadow-lg hover:shadow-xl`}
-          >
-            {confirmText}
-          </button>
+
+          {/* Icon */}
+          <div className={`w-16 h-20 ${config.bg} ${config.border} border rounded-sm flex items-center justify-center mb-8 relative z-10 shadow-sm`}>
+            <div>
+              {config.icon}
+            </div>
+          </div>
+
+          {/* Title */}
+          <h3 className="text-xl font-black uppercase tracking-tighter text-[#1C1C1C] mb-4 relative z-10 pr-6 italic">
+            {title}
+          </h3>
+
+          {/* Message */}
+          <p className="text-[10px] font-medium uppercase tracking-[0.2em] text-gray-400 mb-10 leading-relaxed relative z-10">
+            {message}
+          </p>
+
+          {/* Buttons */}
+          <div className="flex gap-3 relative z-10">
+            <button
+              onClick={onClose}
+              className="flex-1 py-4 px-4 bg-white border border-gray-100 hover:border-[#8B1E1E] text-[#1C1C1C] text-[10px] font-black uppercase tracking-[0.2em] rounded-sm transition-all active:scale-95">
+              {cancelText}
+            </button>
+            <button
+              onClick={() => {
+                onConfirm();
+                onClose();
+              }}
+              className={`flex-1 py-4 px-4 ${config.buttonBg} ${config.buttonText} text-[10px] font-black uppercase tracking-[0.2em] rounded-sm transition-all active:scale-95 shadow-xl hover:shadow-2xl`}
+            >
+              {confirmText}
+            </button>
+          </div>
         </div>
       </div>
 
-      <style jsx>{`
-        @keyframes scale-in {
-          from {
-            opacity: 0;
-            transform: scale(0.9);
-          }
-          to {
-            opacity: 1;
-            transform: scale(1);
-          }
+      <style>{`@keyframes fadeInModal {
+          from { opacity: 0; }
+          to { opacity: 1; }
         }
-        .animate-scale-in {
-          animation: scale-in 0.2s ease-out;
+        @keyframes scaleUpModal {
+          0% { opacity: 0; transform: scale(0.95) translateY(10px); }
+          100% { opacity: 1; transform: scale(1) translateY(0); }
         }
-      `}</style>
-    </div>
+        .animate-fade-in { animation: fadeInModal 0.2s ease-out forwards; }
+        .animate-scale-up { animation: scaleUpModal 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; }`}</style>
+    </>
   );
 }

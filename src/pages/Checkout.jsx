@@ -1,483 +1,248 @@
 import { useState, useEffect } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import { ArrowLeft, ShoppingBag, User, Phone, Home, MapPin, Mail, FileText, Truck } from 'lucide-react';
-import api from '../services/api';
-import {jwtDecode} from 'jwt-decode';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { ArrowLeft, MapPin, Lock, ChevronRight, Truck, Plus, CheckCircle, Loader } from 'lucide-react';
+import { cartService, addressService, orderService, getImageUrl } from '../services/api';
+import { motion, AnimatePresence } from 'framer-motion';
+import { useToast } from '../components/ToastContext';
 
 export default function Checkout() {
+  const { toast } = useToast();
   const navigate = useNavigate();
-  const location = useLocation();
   const [cartItems, setCartItems] = useState([]);
+  const [addresses, setAddresses] = useState([]);
+  const [selectedAddressId, setSelectedAddressId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [processing, setProcessing] = useState(false);
-  const [userId, setUserId] = useState(null);
-  const [userEmail, setUserEmail] = useState(null);
+  const [showAddAddress, setShowAddAddress] = useState(false);
+  const [metode, setMetode] = useState('Transfer Bank BCA');
 
-  const SHIPPING_COST = 50000; // ⭐ Ongkir flat 50k
+  const SHIPPING_COST = 50000;
 
-  const [formData, setFormData] = useState({
-    fullName: '',
-    phone: '',
-    address: '',
-    city: '',
-    postalCode: '',
-    notes: '',
+  const [newAddress, setNewAddress] = useState({
+    nama_lengkap: '', nomor_telepon: '', alamat_lengkap: '',
+    kota: '', kode_pos: '', is_utama: false
   });
 
   useEffect(() => {
-    loadUserDataAndCart();
+    loadData();
+    window.scrollTo(0, 0);
   }, []);
 
-  const getUserIdFromToken = () => {
+  const loadData = async () => {
     try {
-      const token = localStorage.getItem('token');
-      if (!token) return null;
+      const [cartRes, addrRes] = await Promise.all([
+        cartService.get(),
+        addressService.getAll(),
+      ]);
 
-      const decoded = jwtDecode(token);
-      console.log('🔑 Decoded token:', decoded);
+      const items = Array.isArray(cartRes.data) ? cartRes.data : [];
+      if (items.length === 0) { navigate('/cart'); return; }
+      setCartItems(items);
 
-      return decoded.id || decoded.email || decoded.sub;
-    } catch (err) {
-      console.error('❌ Failed to decode token:', err);
-      return null;
-    }
-  };
-
-  const loadUserDataAndCart = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) {
-        navigate('/login');
-        return;
-      }
-
-      const uid = getUserIdFromToken();
-      const email = localStorage.getItem('user_email');
-      
-      console.log('📦 User ID (from token):', uid);
-      console.log('📦 Email:', email);
-      
-      if (!uid) {
-        console.error('❌ Cannot extract user ID from token');
-        navigate('/login');
-        return;
-      }
-
-      setUserId(uid);
-      setUserEmail(email);
-
-      if (location.state?.cartItems) {
-        setCartItems(location.state.cartItems);
-        console.log('✅ Cart items loaded:', location.state.cartItems.length);
-      } else {
-        console.log('❌ No cart items, redirecting to cart');
+      // ✅ Validasi stok final sebelum lanjut ke pembayaran
+      const hasOutOfStock = items.some(item => (parseInt(item.quantity || item.kuantitas) || 1) > (Number(item.stock_tersedia) || 0));
+      if (hasOutOfStock) {
+        toast.warning('Stok Berubah', 'Beberapa item di keranjang Anda melebihi stok tersedia. Silakan tinjau kembali.');
         navigate('/cart');
         return;
       }
 
-      await loadSavedAddress(uid);
-
+      const addrs = addrRes.data?.addresses || addrRes.data || [];
+      setAddresses(addrs);
+      const utama = addrs.find(a => a.is_utama);
+      if (utama) setSelectedAddressId(utama.id);
+      else if (addrs.length > 0) setSelectedAddressId(addrs[0].id);
     } catch (err) {
-      console.error('❌ Failed to load data:', err);
+      console.error('Failed to load checkout data:', err);
+      toast.error('Error', 'Gagal memuat data. Silakan login kembali.');
+      navigate('/login');
     } finally {
       setLoading(false);
     }
   };
 
-  const loadSavedAddress = async (uid) => {
-    try {
-      console.log('🔥 Loading saved address for user:', uid);
-      
-      const response = await api.get(`/users/${uid}/shipping`);
-      
-      console.log('✅ Address response:', response.data);
-      
-      if (response.data) {
-        setFormData({
-          fullName: response.data.fullName || '',
-          phone: response.data.phone || '',
-          address: response.data.address || '',
-          city: response.data.city || '',
-          postalCode: response.data.postalCode || '',
-          notes: response.data.notes || '',
-        });
-        console.log('✅ Address loaded successfully');
-      }
-    } catch (err) {
-      if (err.response?.status === 404) {
-        console.log('ℹ️ No saved address found');
-      } else if (err.response?.status === 403) {
-        console.error('❌ Forbidden - Token user ID tidak match dengan parameter');
-        alert('Session tidak valid. Silakan login ulang.');
-        navigate('/login');
-      } else {
-        console.error('⚠️ Failed to load address:', err);
-      }
+  const calculateSubtotal = () =>
+    cartItems.reduce((sum, item) => sum + (Number(item.harga) * Number(item.quantity || item.kuantitas || 1)), 0);
+  const calculateTotal = () => calculateSubtotal() + SHIPPING_COST;
+
+  const handleAddAddress = async () => {
+    if (!newAddress.nama_lengkap || !newAddress.alamat_lengkap || !newAddress.kota) {
+      toast.warning('Data Tidak Lengkap', 'Mohon isi nama, alamat, dan kota.');
+      return;
     }
-  };
-
-  const saveShippingAddress = async () => {
     try {
-      console.log('🔥 Saving shipping address...');
-      
-      const shippingData = {
-        fullName: formData.fullName.trim(),
-        phone: formData.phone.trim(),
-        address: formData.address.trim(),
-        city: formData.city.trim(),
-        postalCode: formData.postalCode.trim(),
-        notes: formData.notes.trim(),
-      };
-
-      console.log('📦 Shipping data:', shippingData);
-      console.log('📦 User ID:', userId);
-      
-      const response = await api.put(`/users/${userId}/shipping`, shippingData);
-      
-      console.log('✅ Address saved:', response.data);
+      const res = await addressService.add(newAddress);
+      const saved = res.data?.address || res.data;
+      setAddresses(prev => [...prev, saved]);
+      setSelectedAddressId(saved.id);
+      setShowAddAddress(false);
+      setNewAddress({ nama_lengkap: '', nomor_telepon: '', alamat_lengkap: '', kota: '', kode_pos: '', is_utama: false });
+      toast.success('Berhasil', 'Alamat baru ditambahkan!');
     } catch (err) {
-      console.error('⚠️ Failed to save address:', err);
-      if (err.response?.status === 403) {
-        alert('Session tidak valid. Silakan login ulang.');
-        navigate('/login');
-      }
-      throw err;
+      toast.error('Gagal', 'Gagal menyimpan alamat.');
     }
-  };
-
-  const handleInputChange = (e) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-  };
-
-  // ⭐ Calculate subtotal (tanpa ongkir)
-  const calculateSubtotal = () => {
-    return cartItems.reduce((sum, item) => {
-      const price = parseInt(item.harga || 0);
-      const qty = parseInt(item.quantity || 1);
-      return sum + (price * qty);
-    }, 0);
-  };
-
-  // ⭐ Calculate total (dengan ongkir)
-  const calculateTotal = () => {
-    return calculateSubtotal() + SHIPPING_COST;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
-    // Validasi
-    if (!formData.fullName.trim()) {
-      alert('Nama lengkap tidak boleh kosong');
+    if (!selectedAddressId) {
+      toast.warning('Pilih Alamat', 'Mohon pilih atau tambahkan alamat pengiriman.');
       return;
     }
-
-    if (!formData.phone.trim() || formData.phone.trim().length < 10) {
-      alert('Nomor telepon tidak valid (minimal 10 digit)');
-      return;
+    // Set utama if not yet
+    const selected = addresses.find(a => a.id === selectedAddressId);
+    if (selected && !selected.is_utama) {
+      try { await addressService.setUtama(selectedAddressId); } catch (_) {}
     }
-
-    if (!formData.address.trim()) {
-      alert('Alamat lengkap tidak boleh kosong');
-      return;
-    }
-
-    if (!formData.city.trim()) {
-      alert('Kota/Kabupaten tidak boleh kosong');
-      return;
-    }
-
-    if (!formData.postalCode.trim() || formData.postalCode.trim().length !== 5) {
-      alert('Kode pos harus 5 digit');
-      return;
-    }
-
-    setProcessing(true);
-
-    try {
-      console.log('🔥 Starting checkout process...');
-      
-      await saveShippingAddress();
-
-      console.log('✅ Navigating to payment page...');
-      
-      navigate('/payment', {
-        state: {
-          totalAmount: calculateTotal(), // ⭐ Total dengan ongkir
-          shippingCost: SHIPPING_COST, // ⭐ Pass ongkir
-          cartItems: cartItems,
-          shippingInfo: {
-            name: formData.fullName.trim(),
-            email: userEmail || '',
-            phone: formData.phone.trim(),
-            address: formData.address.trim(),
-            city: formData.city.trim(),
-            postalCode: formData.postalCode.trim(),
-            notes: formData.notes.trim(),
-          }
-        }
-      });
-
-    } catch (err) {
-      console.error('❌ Checkout failed:', err);
-      alert(err.response?.data?.error || 'Gagal memproses checkout. Silakan coba lagi.');
-    } finally {
-      setProcessing(false);
-    }
+    // Navigate to payment with just the method; the actual order is created AFTER proof upload
+    navigate('/payment', {
+      state: {
+        totalAmount: calculateTotal(),
+        shippingCost: SHIPPING_COST,
+        cartItems: cartItems,
+        metode_pembayaran: metode,
+        selectedAddressId,
+      }
+    });
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center pt-20 bg-gray-50">
-        <div className="text-center">
-          <div className="inline-block w-12 h-12 border-4 border-red-900 border-t-transparent rounded-full animate-spin mb-4"></div>
-          <p className="text-gray-600">Memuat data...</p>
-        </div>
+  if (loading) return (
+    <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF]">
+      <div className="flex flex-col items-center gap-6">
+        <div className="w-12 h-12 border border-[#8B1E1E] border-t-transparent animate-spin rounded-full"></div>
+        <p className="text-[10px] font-black uppercase tracking-[0.5em] text-gray-400">Menyiapkan Jalur Aman</p>
       </div>
-    );
-  }
+    </div>
+  );
+
+  const inputClass = "w-full px-4 py-3 bg-gray-50 border border-gray-200 focus:border-[#8B1E1E] outline-none transition-all text-sm font-medium text-[#1C1C1C] rounded";
 
   return (
-    <div className="bg-gray-50 pt-20 min-h-screen pb-20">
-      <div className="max-w-7xl mx-auto px-6 py-12">
-        
-        <button
-          onClick={() => navigate('/cart')}
-          className="flex items-center gap-2 text-gray-600 hover:text-red-900 transition mb-8 group"
-        >
-          <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-          Kembali ke Keranjang
-        </button>
+    <div className="min-h-screen bg-[#FFFFFF] selection:bg-[#8B1E1E]/10 pt-32 pb-40">
+      <div className="container mx-auto px-6 max-w-7xl">
 
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">Informasi Pengiriman</h1>
-          <p className="text-gray-600">Lengkapi data pengiriman Anda</p>
-        </div>
-
-        <div className="grid lg:grid-cols-3 gap-8">
-          
-          <div className="lg:col-span-2">
-            <form onSubmit={handleSubmit} className="space-y-6">
-              
-              <div className="bg-white rounded-xl shadow-md p-6">
-                <h2 className="text-lg font-bold text-gray-900 mb-6">Informasi Pengiriman</h2>
-                
-                <div className="space-y-4">
-                  
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 mb-2">
-                      Nama Lengkap <span className="text-red-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                        <User className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <input
-                        type="text"
-                        name="fullName"
-                        value={formData.fullName}
-                        onChange={handleInputChange}
-                        required
-                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                        placeholder="Masukkan nama lengkap"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 mb-2">
-                      Nomor Telepon <span className="text-red-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                        <Phone className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <input
-                        type="tel"
-                        name="phone"
-                        value={formData.phone}
-                        onChange={handleInputChange}
-                        required
-                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                        placeholder="08123456789"
-                      />
-                    </div>
-                    <p className="text-xs text-gray-500 mt-1">Minimal 10 digit</p>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 mb-2">
-                      Alamat Lengkap <span className="text-red-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute top-3 left-0 pl-3 pointer-events-none">
-                        <Home className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <textarea
-                        name="address"
-                        value={formData.address}
-                        onChange={handleInputChange}
-                        required
-                        rows={3}
-                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition resize-none"
-                        placeholder="Jalan, RT/RW, No. Rumah"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 mb-2">
-                      Kota/Kabupaten/Kecamatan <span className="text-red-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                        <MapPin className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <input
-                        type="text"
-                        name="city"
-                        value={formData.city}
-                        onChange={handleInputChange}
-                        required
-                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                        placeholder="Contoh: Yogyakarta, Sleman, Depok"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 mb-2">
-                      Kode Pos <span className="text-red-600">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                        <Mail className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <input
-                        type="text"
-                        name="postalCode"
-                        value={formData.postalCode}
-                        onChange={handleInputChange}
-                        required
-                        maxLength={5}
-                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition"
-                        placeholder="12345"
-                      />
-                    </div>
-                    <p className="text-xs text-gray-500 mt-1">Harus 5 digit</p>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 mb-2">
-                      Catatan Tambahan (Opsional)
-                    </label>
-                    <div className="relative">
-                      <div className="absolute top-3 left-0 pl-3 pointer-events-none">
-                        <FileText className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <textarea
-                        name="notes"
-                        value={formData.notes}
-                        onChange={handleInputChange}
-                        rows={2}
-                        className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-900 focus:border-transparent outline-none transition resize-none"
-                        placeholder="Patokan, instruksi khusus, dll."
-                      />
-                    </div>
-                  </div>
-
-                </div>
-              </div>
-
-              
-              <div className="space-y-2 text-sm text-gray-600 text-center">
-                <div className="flex items-center justify-center gap-2">
-                  <svg className="w-5 h-5 text-green-600" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                  </svg>
-                  <span>Pembayaran aman & terpercaya</span>
-                </div>
-                <div className="flex items-center justify-center gap-2">
-                  <svg className="w-5 h-5 text-green-600" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                  </svg>
-                  <span>100% Batik Original</span>
-                </div>
-              </div>
-
-            </form>
+        <header className="mb-20 flex flex-col md:flex-row justify-between items-end gap-10">
+          <div>
+            <Link to="/cart" className="inline-flex items-center gap-4 text-[10px] font-black uppercase tracking-[0.4em] text-gray-400 hover:text-[#8B1E1E] transition-colors mb-12">
+              <ArrowLeft size={14} /> Kembali ke Keranjang
+            </Link>
+            <h1 className="text-4xl md:text-5xl font-bold text-[#1C1C1C] uppercase tracking-tight leading-none">
+              Pengiriman <br /><span className="text-[#8B1E1E]">&amp; Logistik.</span>
+            </h1>
           </div>
+          <div className="flex items-center gap-6 px-8 py-4 bg-white border border-[#E5E5E5] shadow-sm">
+            <Lock className="text-[#8B1E1E]" size={14} />
+            <span className="text-[10px] font-black uppercase tracking-[0.4em] text-gray-400">Transaksi Terenkripsi</span>
+          </div>
+        </header>
 
-          {/* ⭐ ORDER SUMMARY - Updated dengan ongkir */}
-          <div className="lg:col-span-1">
-            <div className="bg-white rounded-2xl shadow-lg p-6 sticky top-24">
-              <h2 className="text-xl font-bold text-gray-900 mb-6">Ringkasan Belanja</h2>
-              
-              <div className="space-y-3 mb-6 pb-6 border-b">
-                <div className="flex justify-between text-gray-600">
-                  <span>Subtotal ({cartItems.length} produk)</span>
-                  <span className="font-semibold">Rp {calculateSubtotal().toLocaleString('id-ID')}</span>
+        <form onSubmit={handleSubmit}>
+          <div className="grid lg:grid-cols-12 gap-20 items-start">
+
+            {/* 1. ADDRESS SELECTION */}
+            <motion.div initial={{ opacity: 0, x: -30 }} animate={{ opacity: 1, x: 0 }} className="lg:col-span-7 space-y-6">
+              <h2 className="text-xs font-bold uppercase tracking-widest text-[#D4AF37]">01. Alamat Pengiriman</h2>
+
+              {addresses.length === 0 && !showAddAddress && (
+                <div className="p-8 border border-dashed border-gray-300 rounded text-center text-gray-400 text-sm">
+                  Belum ada alamat tersimpan. Tambahkan alamat baru.
                 </div>
-                
-                {/* ⭐ Ongkir 50k */}
-                <div className="flex justify-between text-gray-600">
-                  <div className="flex items-center gap-2">
-                    <Truck className="w-4 h-4" />
-                    <span>Ongkos Kirim</span>
+              )}
+
+              {addresses.map(addr => (
+                <div
+                  key={addr.id}
+                  onClick={() => setSelectedAddressId(addr.id)}
+                  className={`p-6 border-2 rounded cursor-pointer transition-all duration-300 ${selectedAddressId === addr.id ? 'border-[#8B1E1E] bg-red-50' : 'border-gray-200 hover:border-gray-400'}`}
+                >
+                  <div className="flex items-start gap-4">
+                    <div className={`w-5 h-5 rounded-full border-2 flex-shrink-0 mt-1 transition-colors ${selectedAddressId === addr.id ? 'border-[#8B1E1E] bg-[#8B1E1E]' : 'border-gray-300'}`}></div>
+                    <div>
+                      <p className="font-black text-sm text-[#1C1C1C]">{addr.nama_lengkap} {addr.is_utama ? <span className="text-[10px] text-[#8B1E1E] font-normal ml-2">[Utama]</span> : ''}</p>
+                      <p className="text-sm text-gray-500 mt-1">{addr.nomor_telepon}</p>
+                      <p className="text-sm text-gray-500">{addr.alamat_lengkap}, {addr.kota} {addr.kode_pos}</p>
+                    </div>
                   </div>
-                  <span className="font-semibold text-gray-900">Rp {SHIPPING_COST.toLocaleString('id-ID')}</span>
                 </div>
+              ))}
 
-                <div className="flex justify-between text-gray-600">
-                  <span>Biaya Admin</span>
-                  <span className="text-gray-900 font-semibold">Rp 0</span>
-                </div>
-              </div>
-
-              <div className="flex justify-between items-center mb-4">
-                <span className="text-lg font-bold text-gray-900">Total</span>
-                <span className="text-2xl font-bold text-red-900">
-                  Rp {calculateTotal().toLocaleString('id-ID')}
-                </span>
-              </div>
-
-              <button
-                type="submit"
-                disabled={processing}
-                className="w-full py-4 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 shadow-lg hover:shadow-xl"
-              >
-                {processing ? (
-                  <>
-                    <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                    Memproses...
-                  </>
-                ) : (
-                  <>
-                    <ShoppingBag className="w-5 h-5" />
-                    Bayar Sekarang
-                  </>
-                )}
+              <button type="button" onClick={() => setShowAddAddress(!showAddAddress)}
+                className="flex items-center gap-3 text-[10px] font-black uppercase tracking-[0.3em] text-[#8B1E1E] hover:underline">
+                <Plus size={14} /> Tambah Alamat Baru
               </button>
-              
-              {/* ⭐ Info Pengiriman */}
-             <div className="mt-4 bg-green-50 border border-green-200 rounded-lg p-3">
-              <div className="flex items-start gap-2">
-                <Truck className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
-                <div>
-                  <p className="text-xs font-semibold text-green-900">
-                    Ongkir Flat se-Indonesia
-                  </p>
-                  <p className="text-xs text-green-700 mt-1">
-                    Estimasi pengiriman 3–5 hari kerja
-                  </p>
-                </div>
-              </div>
-            </div>
-            </div>
-          </div>
 
-        </div>
+              <AnimatePresence>
+                {showAddAddress && (
+                  <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
+                    className="overflow-hidden border border-gray-200 rounded p-6 space-y-4">
+                    <input className={inputClass} placeholder="Nama Lengkap Penerima" value={newAddress.nama_lengkap} onChange={e => setNewAddress(p => ({ ...p, nama_lengkap: e.target.value }))} />
+                    <input className={inputClass} placeholder="Nomor Telepon" value={newAddress.nomor_telepon} onChange={e => setNewAddress(p => ({ ...p, nomor_telepon: e.target.value }))} />
+                    <textarea className={inputClass} rows={2} placeholder="Alamat Lengkap" value={newAddress.alamat_lengkap} onChange={e => setNewAddress(p => ({ ...p, alamat_lengkap: e.target.value }))} />
+                    <div className="grid grid-cols-2 gap-4">
+                      <input className={inputClass} placeholder="Kota" value={newAddress.kota} onChange={e => setNewAddress(p => ({ ...p, kota: e.target.value }))} />
+                      <input className={inputClass} placeholder="Kode Pos" value={newAddress.kode_pos} onChange={e => setNewAddress(p => ({ ...p, kode_pos: e.target.value }))} maxLength={5} />
+                    </div>
+                    <button type="button" onClick={handleAddAddress}
+                      className="w-full py-3 bg-[#1C1C1C] text-white text-[10px] font-black uppercase tracking-[0.4em] hover:bg-[#8B1E1E] transition-colors">
+                      Simpan Alamat
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <h2 className="text-xs font-bold uppercase tracking-widest text-[#D4AF37] pt-8">02. Metode Pembayaran</h2>
+              <select value={metode} onChange={e => setMetode(e.target.value)} className={inputClass}>
+                <option>Transfer Bank</option>
+              </select>
+            </motion.div>
+
+            {/* 2. ORDER SIDEBAR */}
+            <motion.div initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} className="lg:col-span-5 sticky top-28">
+              <div className="bg-[#1C1C1C] p-12 lg:p-16 shadow-2xl relative overflow-hidden text-white">
+                <div className="absolute top-0 left-0 w-full h-[6px] bg-[#D4AF37]"></div>
+                <h3 className="text-xl font-black uppercase tracking-tighter italic mb-12 border-b border-white/10 pb-8">Tinjauan <span className="opacity-40">Pesanan.</span></h3>
+                <div className="space-y-10 mb-16 max-h-[40vh] overflow-y-auto no-scrollbar pr-4">
+                  {cartItems.map((item, idx) => (
+                    <div key={idx} className="flex gap-8 group">
+                      <div className="w-20 h-28 bg-[#2C2C2C] flex-shrink-0">
+                        <img src={getImageUrl(item.foto)} className="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" />
+                      </div>
+                      <div className="flex-1 py-2 flex flex-col justify-between">
+                        <p className="text-[10px] font-black uppercase tracking-[0.2em]">{item.nama}</p>
+                        <div className="space-y-2">
+                          <p className="text-[8px] text-gray-500 uppercase tracking-widest">SIZE: {item.size || '-'} | QTY: {item.quantity || item.kuantitas}</p>
+                          <p className="text-sm font-light italic">Rp {Number(item.harga).toLocaleString('id-ID')}</p>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-6 mb-16 pt-10 border-t border-white/10">
+                  <div className="flex justify-between text-[10px] font-black uppercase tracking-[0.4em] text-gray-500">
+                    <span>Harga Produk</span>
+                    <span className="text-white">Rp {calculateSubtotal().toLocaleString('id-ID')}</span>
+                  </div>
+                  <div className="flex justify-between text-[10px] font-black uppercase tracking-[0.4em] text-gray-500">
+                    <span>Biaya Pengiriman</span>
+                    <span className="text-white">Rp {SHIPPING_COST.toLocaleString('id-ID')}</span>
+                  </div>
+                  <div className="flex justify-between items-end pt-10 border-t border-dashed border-white/20">
+                    <span className="text-[10px] font-black uppercase tracking-[0.4em] text-[#D4AF37]">Total Akhir</span>
+                    <span className="text-4xl font-black text-white tracking-tighter">Rp {calculateTotal().toLocaleString('id-ID')}</span>
+                  </div>
+                </div>
+                <button type="submit" disabled={processing || !selectedAddressId}
+                  className="w-full py-6 bg-[#C62828] text-white text-xs font-bold uppercase tracking-widest hover:bg-[#B71C1C] disabled:opacity-40 transition-all duration-500 flex items-center justify-center gap-4 rounded-xl shadow-lg shadow-red-100">
+                  {processing ? <><div className="w-4 h-4 border-2 border-white border-t-transparent animate-spin rounded-full"></div> Memproses...</> : <>Bayar Sekarang <ChevronRight size={14} /></>}
+                </button>
+              </div>
+              <div className="mt-12 flex items-center justify-center gap-8 text-gray-400">
+                <Truck size={16} />
+                <p className="text-[8px] font-black uppercase tracking-widest">Jaminan Pengemasan Standar Galeri</p>
+              </div>
+            </motion.div>
+          </div>
+        </form>
       </div>
     </div>
   );

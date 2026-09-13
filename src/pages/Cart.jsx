@@ -1,10 +1,10 @@
-// src/pages/Cart.jsx
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Trash2, Plus, Minus, ShoppingBag, ArrowLeft, ShoppingCart, CreditCard, X } from 'lucide-react';
+import { useNavigate, Link } from 'react-router-dom';
+import { Trash2, Plus, Minus, ShoppingBag, ArrowLeft, X, AlertTriangle, ArrowRight, Sparkles, ChevronRight } from 'lucide-react';
+import { motion, AnimatePresence, useScroll, useTransform } from 'framer-motion';
 import { useToast } from '../components/ToastContext';
 import ConfirmationModal from '../components/ConfirmationModal';
-import api from '../services/api';
+import { cartService, getImageUrl } from '../services/api';
 
 export default function Cart() {
   const navigate = useNavigate();
@@ -12,11 +12,13 @@ export default function Cart() {
   const [cartItems, setCartItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
-  
-  // State untuk confirmation modals
+  const { scrollY } = useScroll();
+  const opacity = useTransform(scrollY, [0, 400], [1, 0]);
+  const yHeader = useTransform(scrollY, [0, 400], [0, 100]);
+
   const [confirmModal, setConfirmModal] = useState({
     isOpen: false,
-    type: 'removeItem', // 'removeItem' | 'clearCart'
+    type: 'removeItem',
     itemId: null,
     title: '',
     message: ''
@@ -24,114 +26,17 @@ export default function Cart() {
 
   useEffect(() => {
     fetchCart();
+    window.scrollTo(0, 0);
   }, []);
-
-  const getImageUrl = (foto) => {
-    if (!foto) {
-      return 'https://via.placeholder.com/150x150/7f1d1d/ffffff?text=Batik';
-    }
-
-    if (typeof foto === 'string') {
-      if (foto.startsWith('http://') || foto.startsWith('https://')) {
-        return foto;
-      }
-      if (foto.startsWith('/uploads')) {
-        return `http://103.175.219.112:3000${foto}`;
-      }
-      if (foto.includes('uploads')) {
-        return `http://103.175.219.112:3000/${foto}`;
-      }
-      return foto;
-    }
-
-    return 'https://via.placeholder.com/150x150/7f1d1d/ffffff?text=Batik';
-  };
-
-  const enrichCartItems = async (items) => {
-    const enrichedItems = await Promise.all(
-      items.map(async (item) => {
-        if (item.nama && item.harga && item.foto) return item;
-
-        try {
-          const res = await api.get('/products');
-          const products = Array.isArray(res.data)
-            ? res.data
-            : res.data.products || [];
-
-          const product = products.find(
-            p => String(p.id) === String(item.product_id)
-          );
-
-          if (!product) return item;
-
-          return {
-            ...item,
-            nama: product.nama,
-            harga: product.harga,
-            foto: product.foto,
-          };
-        } catch (err) {
-          console.error('❌ Enrich failed:', err);
-          return item;
-        }
-      })
-    );
-
-    // Gabungkan item yang sama (product_id dan size sama)
-    const mergedItems = enrichedItems.reduce((acc, item) => {
-      const key = `${item.product_id}-${item.size || 'nosize'}`;
-      
-      if (acc[key]) {
-        // Item sudah ada, tambahkan quantity
-        acc[key].quantity += item.quantity;
-        // Simpan semua id untuk update nanti
-        acc[key].mergedIds = acc[key].mergedIds || [acc[key].id];
-        acc[key].mergedIds.push(item.id);
-      } else {
-        // Item baru
-        acc[key] = { ...item };
-      }
-      
-      return acc;
-    }, {});
-
-    return Object.values(mergedItems);
-  };
 
   const fetchCart = async () => {
     try {
-      const token = localStorage.getItem('token');
-      if (!token) {
-        navigate('/login');
-        return;
-      }
-
-      const userId = localStorage.getItem('user_id') || localStorage.getItem('user_email');
-      console.log('🔍 Fetching cart for user:', userId);
-
-      const response = await api.get('/cart', {
-        params: userId ? { user_id: userId } : {}
-      });
-      
-      console.log('✅ Cart data received:', response.data);
-      
-      const cartData = Array.isArray(response.data)
-        ? response.data
-        : response.data.items || [];
-
-      const enrichedData = await enrichCartItems(cartData);
-      console.log('✅ Enriched and merged cart data:', enrichedData);
-      
-      setCartItems(enrichedData);
-
+      // ✅ GET /cart sekarang sudah JOIN otomatis ke produk & varian
+      const response = await cartService.get();
+      const cartData = Array.isArray(response.data) ? response.data : [];
+      setCartItems(cartData);
     } catch (err) {
-      console.error('❌ Failed to load cart:', err);
-      if (err.response?.status === 401) {
-        localStorage.removeItem('token');
-        navigate('/login');
-      }
       setCartItems([]);
-      toast.error('Gagal Memuat', 'Tidak dapat memuat data keranjang');
     } finally {
       setLoading(false);
     }
@@ -139,409 +44,233 @@ export default function Cart() {
 
   const updateQuantity = async (itemId, newQuantity) => {
     if (newQuantity < 1) return;
-
     setUpdating(true);
-    
-    // Backup state lama untuk rollback
-    const oldCartItems = [...cartItems];
-    
-    // Optimistic update
-    setCartItems(cartItems.map(item => 
-      item.id === itemId ? { ...item, quantity: newQuantity } : item
-    ));
-
+    const oldItems = [...cartItems];
+    setCartItems(cartItems.map(item => item.id === itemId ? { ...item, quantity: newQuantity } : item));
     try {
-      console.log(`🔥 Updating item ${itemId} quantity to ${newQuantity}`);
-      
-      const item = cartItems.find(i => i.id === itemId);
-      
-      // Jika item punya mergedIds, update semua item yang digabung
-      if (item?.mergedIds && item.mergedIds.length > 1) {
-        // Update item pertama dengan quantity baru
-        await api.put(`/cart/${item.mergedIds[0]}`, { quantity: newQuantity });
-        
-        // Hapus item duplikat lainnya
-        for (let i = 1; i < item.mergedIds.length; i++) {
-          await api.delete(`/cart/${item.mergedIds[i]}`);
-        }
-      } else {
-        // Update normal untuk item tunggal
-        await api.put(`/cart/${itemId}`, { quantity: newQuantity });
-      }
-      
-      console.log('✅ Quantity updated successfully');
-      toast.success('Berhasil', 'Jumlah produk telah diperbarui');
-      
+      await cartService.updateQty(itemId, newQuantity);
     } catch (err) {
-      console.error('❌ Failed to update quantity:', err);
-      
-      // Rollback ke state lama
-      setCartItems(oldCartItems);
-      
-      toast.error('Gagal', err.response?.data?.error || 'Gagal mengupdate jumlah produk');
+      setCartItems(oldItems);
+      toast.error('Gagal', err.response?.data?.error || 'Tidak dapat memperbarui jumlah');
     } finally {
       setUpdating(false);
     }
   };
 
-  const removeItem = async (itemId) => {
-    // Tampilkan modal konfirmasi
+  const removeItem = (id) => {
+    const item = cartItems.find(i => i.id === id);
     setConfirmModal({
       isOpen: true,
       type: 'removeItem',
-      itemId: itemId,
+      itemId: id,
       title: 'Hapus Produk?',
-      message: 'Apakah Anda yakin ingin menghapus produk ini dari keranjang?'
+      message: `Apakah Anda yakin ingin menghapus "${item?.nama || 'produk ini'}" dari keranjang?`
     });
   };
 
   const confirmRemoveItem = async () => {
-    const itemId = confirmModal.itemId;
-    
+    const id = confirmModal.itemId;
     setUpdating(true);
-    
-    // Backup item yang akan dihapus
-    const itemToRemove = cartItems.find(item => item.id === itemId);
-    
-    // Optimistic update - hapus dari UI dulu
-    setCartItems(prevItems => prevItems.filter(item => item.id !== itemId));
-    
+    const oldItems = [...cartItems];
+    setCartItems(cartItems.filter(i => i.id !== id));
     try {
-      console.log(`🔥 Attempting to remove item ${itemId}`);
-      
-      // Jika item punya mergedIds, hapus semua
-      if (itemToRemove?.mergedIds && itemToRemove.mergedIds.length > 1) {
-        for (const id of itemToRemove.mergedIds) {
-          await api.delete(`/cart/${id}`);
-        }
-      } else {
-        await api.delete(`/cart/${itemId}`);
-      }
-      
-      console.log('✅ Item(s) removed successfully');
-      toast.success('Berhasil!', 'Produk telah dihapus dari keranjang');
-      
+      await cartService.remove(id);
     } catch (err) {
-      console.error('❌ Failed to remove item:', err);
-      
-      // Rollback - kembalikan item yang tadi dihapus
-      if (itemToRemove) {
-        setCartItems(prevItems => {
-          return [...prevItems, itemToRemove].sort((a, b) => 
-            new Date(b.created_at || 0) - new Date(a.created_at || 0)
-          );
-        });
-      }
-      
-      toast.error('Gagal!', err.response?.data?.error || 'Gagal menghapus produk dari keranjang');
-      
+      setCartItems(oldItems);
+      toast.error('Gagal', 'Gagal menghapus item');
     } finally {
       setUpdating(false);
+      setConfirmModal({ ...confirmModal, isOpen: false });
     }
   };
 
-  const clearCart = async () => {
-    // Tampilkan modal konfirmasi
-    setConfirmModal({
-      isOpen: true,
-      type: 'clearCart',
-      itemId: null,
-      title: 'Kosongkan Keranjang?',
-      message: 'Apakah Anda yakin ingin menghapus semua produk dari keranjang?'
-    });
-  };
+  const calculateTotal = () => cartItems.reduce((sum, item) => sum + (parseInt(item.harga || 0) * (parseInt(item.quantity) || 1)), 0);
 
-  const confirmClearCart = async () => {
-    setUpdating(true);
-    
-    // Backup semua items untuk rollback
-    const backupItems = [...cartItems];
-    
-    // Optimistic update - kosongkan keranjang di UI dulu
-    setCartItems([]);
-    
-    try {
-      const userId = localStorage.getItem('user_id') || localStorage.getItem('user_email');
-
-      await api.delete('/cart/clear', {
-        params: { user_id: userId }
-      });
-
-      console.log('✅ Cart cleared successfully');
-      toast.success('Berhasil!', 'Semua produk telah dihapus dari keranjang');
-      
-    } catch (err) {
-      console.error('❌ Failed to clear cart:', err);
-      
-      // Rollback - kembalikan semua items
-      setCartItems(backupItems);
-      
-      toast.error('Gagal!', err.response?.data?.error || 'Gagal mengosongkan keranjang');
-      
-    } finally {
-      setUpdating(false);
-    }
-  };
-
-  const calculateTotal = () => {
-    return cartItems.reduce((sum, item) => {
-      const price = parseInt(item.harga || 0);
-      const qty = parseInt(item.quantity || 1);
-      return sum + (price * qty);
-    }, 0);
-  };
-
-  const handleCheckout = () => {
-    if (cartItems.length === 0) {
-      toast.warning('Keranjang Kosong', 'Silakan tambahkan produk terlebih dahulu');
-      return;
-    }
-    
-    toast.info('Menuju Pembayaran', 'Mengalihkan ke halaman checkout...');
-    setTimeout(() => {
-      navigate('/checkout', { state: { cartItems } });
-    }, 500);
-  };
-
-  const handleConfirmAction = () => {
-    if (confirmModal.type === 'removeItem') {
-      confirmRemoveItem();
-    } else if (confirmModal.type === 'clearCart') {
-      confirmClearCart();
-    }
-  };
-
-  const closeModal = () => {
-    setConfirmModal({
-      isOpen: false,
-      type: 'removeItem',
-      itemId: null,
-      title: '',
-      message: ''
-    });
-  };
+  // ✅ Validasi apakah ada item yang melebihi stok tersedia
+  const hasOutOfStockItems = cartItems.some(item => (parseInt(item.quantity) || 1) > (Number(item.stock_tersedia) || 0));
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <div className="text-center">
-          <div className="inline-block w-12 h-12 border-4 border-red-900 border-t-transparent rounded-full animate-spin mb-4"></div>
-          <p className="text-gray-600">Memuat keranjang...</p>
-        </div>
-      </div>
+       <div className="min-h-screen flex items-center justify-center bg-[#FFFFFF]">
+          <div className="flex flex-col items-center gap-6">
+             <div className="w-12 h-12 border border-[#8B1E1E] border-t-transparent animate-spin rounded-full"></div>
+             <p className="text-[10px] font-black uppercase tracking-[0.5em] text-gray-400">Meninjau Keranjang Anda</p>
+          </div>
+       </div>
     );
   }
 
   return (
-    <div className="bg-gray-50 min-h-screen pb-20">
-      {/* Confirmation Modal */}
+    <div className="min-h-screen bg-[#FFFFFF] selection:bg-[#8B1E1E]/10 pb-40">
+      
+      {/* 1. CINEMATIC HEADER */}
+      <section className="relative h-[60vh] flex items-center justify-center bg-[#1C1C1C] overflow-hidden">
+         <motion.div style={{ opacity }} className="absolute inset-0">
+            <img 
+               src="/images/2.JPG" 
+               className="w-full h-full object-cover opacity-40" 
+               alt="Cart Header" 
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#FFFFFF] via-transparent to-black/60"></div>
+         </motion.div>
+         
+         <div className="container mx-auto px-6 relative z-10 text-center">
+            <motion.div
+               style={{ y: yHeader }}
+               initial={{ opacity: 0, y: 30 }}
+               animate={{ opacity: 1, y: 0 }}
+               transition={{ duration: 1.5 }}
+            >
+               <span className="text-[#D4AF37] font-serif italic text-[14px] tracking-widest block mb-4">Seleksi Produk</span>
+               <h1 className="text-5xl md:text-7xl font-serif text-white leading-none mb-6">
+                  Keranjang <span className="italic">Belanja.</span>
+               </h1>
+               <div className="w-16 h-[2px] bg-[#D4AF37] mx-auto"></div>
+            </motion.div>
+         </div>
+      </section>
+
+      {/* 2. MAIN CONTENT */}
+      <div className="container mx-auto px-6 -mt-20 relative z-20">
+         {cartItems.length === 0 ? (
+            <motion.div 
+               initial={{ opacity: 0, scale: 0.95 }}
+               animate={{ opacity: 1, scale: 1 }}
+               className="bg-white p-20 lg:p-40 text-center shadow-2xl rounded-sm border border-[#E5E5E5]"
+            >
+               <ShoppingBag className="w-16 h-16 text-gray-200 mx-auto mb-10 stroke-[1]" />
+               <h2 className="text-4xl font-serif italic mb-8">Keranjang Belanja <span className="opacity-30">Kosong.</span></h2>
+               <p className="text-[#1C1C1C] font-light mb-16 tracking-widest text-[10px] uppercase max-w-sm mx-auto leading-relaxed">Keindahan mahakarya Nusantara menanti untuk Anda miliki kembali.</p>
+               <Link to="/shop" className="inline-flex items-center gap-4 py-5 px-10 bg-[#1C1C1C] text-white text-[10px] font-bold uppercase tracking-widest hover:bg-[#8B1E1E] transition-all duration-500 rounded-xl">
+                  Mulai Belanja
+                  <ChevronRight size={14} />
+               </Link>
+            </motion.div>
+         ) : (
+            <div className="grid lg:grid-cols-12 gap-12 items-start">
+               
+               {/* Collection List */}
+               <div className="lg:col-span-8 space-y-8">
+                  <AnimatePresence mode="popLayout">
+                     {cartItems.map((item, idx) => (
+                        <motion.div
+                           key={item.id}
+                           layout
+                           initial={{ opacity: 0, y: 30 }}
+                           animate={{ opacity: 1, y: 0 }}
+                           exit={{ opacity: 0, x: -50 }}
+                           transition={{ duration: 0.8, delay: idx * 0.1 }}
+                           className="group flex flex-col md:flex-row gap-10 p-10 bg-white border border-[#E5E5E5] hover:border-[#D4AF37]/30 transition-all duration-700 shadow-sm hover:shadow-2xl rounded-sm relative"
+                        >
+                           <button onClick={() => removeItem(item.id)} className="absolute top-8 right-8 text-gray-300 hover:text-[#8B1E1E] transition-colors">
+                              <X size={20} />
+                           </button>
+
+                           <div className="w-full md:w-48 h-64 bg-[#FFFFFF] overflow-hidden rounded-sm">
+                              <img src={getImageUrl(item.foto)} className="w-full h-full object-cover transition-all duration-[2s] group-hover:scale-110" />
+                           </div>
+
+                           <div className="flex-1 flex flex-col justify-between py-2">
+                              <div>
+                                 <span className="text-[#D4AF37] font-serif italic text-[12px] tracking-widest mb-2 block">Motif Asli</span>
+                                 <h3 className="text-2xl md:text-4xl font-outfit font-bold text-[#1C1C1C] uppercase tracking-tight mb-4 group-hover:text-[#8B1E1E] transition-colors leading-tight">{item.nama}</h3>
+                                 <div className="flex flex-wrap gap-4 items-center">
+                                    {item.size && (
+                                       <span className="px-3 py-1 bg-gray-50 border border-gray-100 text-[9px] font-bold tracking-[0.2em] text-gray-400 rounded-sm">UKURAN {item.size}</span>
+                                    )}
+                                    <span className="text-[#1C1C1C] text-xl font-light font-outfit">Rp {parseInt(item.harga).toLocaleString('id-ID')}</span>
+                                    
+                                    {/* ✅ Real-time Stock Indicator */}
+                                    <div className="flex items-center gap-3">
+                                       <span className={`text-[10px] font-black uppercase tracking-widest ${Number(item.stock_tersedia) <= 5 ? 'text-red-500' : 'text-green-600'}`}>
+                                          Stok: {item.stock_tersedia}
+                                       </span>
+                                       {(parseInt(item.quantity) || 1) > (Number(item.stock_tersedia) || 0) && (
+                                          <div className="flex items-center gap-2 px-3 py-1 bg-red-50 text-red-600 border border-red-100 rounded-full animate-pulse">
+                                             <AlertTriangle size={10} />
+                                             <span className="text-[9px] font-black uppercase tracking-widest">Stok Tidak Cukup</span>
+                                          </div>
+                                       )}
+                                    </div>
+                                 </div>
+                              </div>
+
+                              <div className="flex items-center justify-between mt-12 pt-8 border-t border-[#E5E5E5]">
+                                 <div className="flex items-center border border-[#E5E5E5] bg-[#FFFFFF]">
+                                    <button onClick={() => updateQuantity(item.id, (parseInt(item.quantity) || 1) - 1)} className="p-4 hover:bg-white transition-colors"><Minus size={12} /></button>
+                                    <span className="w-12 text-center text-[10px] font-black">{(parseInt(item.quantity) || 1)}</span>
+                                    <button onClick={() => updateQuantity(item.id, (parseInt(item.quantity) || 1) + 1)} className="p-4 hover:bg-white transition-colors"><Plus size={12} /></button>
+                                 </div>
+                                 <div className="text-right">
+                                    <p className="text-[10px] text-gray-400 font-medium uppercase tracking-[0.2em] mb-1">Subtotal Item</p>
+                                    <p className="text-2xl font-outfit font-bold text-[#1C1C1C] tracking-tight">Rp {(parseInt(item.harga) * (parseInt(item.quantity) || 1)).toLocaleString('id-ID')}</p>
+                                 </div>
+                              </div>
+                           </div>
+                        </motion.div>
+                     ))}
+                  </AnimatePresence>
+               </div>
+
+               {/* Summary Sidebar */}
+               <div className="lg:col-span-4 sticky top-28">
+                  <motion.div 
+                     initial={{ opacity: 0, x: 20 }}
+                     animate={{ opacity: 1, x: 0 }}
+                     className="bg-white p-12 border border-[#E5E5E5] shadow-2xl rounded-sm text-center relative overflow-hidden"
+                  >
+                     <div className="absolute top-0 left-0 w-full h-[6px] bg-[#D4AF37]"></div>
+                     
+                     <header className="mb-12">
+                        <Sparkles className="text-[#D4AF37] mx-auto mb-8 animate-pulse" size={24} />
+                        <h3 className="text-2xl font-serif italic text-[#1C1C1C]">Ringkasan <span className="opacity-30">Pesanan.</span></h3>
+                     </header>
+
+                     <div className="space-y-8 border-y border-[#E5E5E5] py-12 mb-12">
+                        <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                           <span>Harga Produk</span>
+                           <span className="text-[#1C1C1C] font-outfit">Rp {calculateTotal().toLocaleString('id-ID')}</span>
+                        </div>
+                        <div className="flex justify-between items-center text-[10px] font-bold uppercase tracking-widest text-gray-400">
+                           <span>Biaya Layanan</span>
+                           <span className="text-[#1C1C1C] font-outfit">Rp 50.000</span>
+                        </div>
+                        <div className="flex justify-between items-center pt-8 border-t border-dashed border-gray-200">
+                           <span className="text-[11px] font-bold uppercase tracking-widest text-[#8B1E1E]">Total Pesanan</span>
+                           <span className="text-4xl font-outfit font-bold text-[#1C1C1C] tracking-tighter">Rp {(calculateTotal() + 50000).toLocaleString('id-ID')}</span>
+                        </div>
+                     </div>
+
+                     <button
+                        onClick={() => navigate('/checkout', { state: { cartItems } })}
+                        disabled={hasOutOfStockItems || updating}
+                        className={`w-full py-8 text-[10px] font-black uppercase tracking-[0.5em] transition-all duration-500 shadow-xl group ${hasOutOfStockItems ? 'bg-gray-100 text-gray-400 cursor-not-allowed' : 'bg-[#1C1C1C] text-white hover:bg-[#8B1E1E]'}`}
+                     >
+                        {hasOutOfStockItems ? 'Perbaiki Masalah Stok' : 'Selesaikan Pesanan'}
+                        {!hasOutOfStockItems && <ChevronRight size={14} className="inline-block ml-4 group-hover:translate-x-2 transition-transform" />}
+                     </button>
+
+                     <p className="mt-8 text-[8px] text-gray-300 font-medium uppercase tracking-[0.2em] leading-relaxed">
+                        Dengan melanjutkan, Anda setuju untuk menjaga warisan seni kerajinan Jawa yang telah berusia berabad-abad.
+                     </p>
+                  </motion.div>
+               </div>
+
+            </div>
+         )}
+      </div>
+
       <ConfirmationModal
         isOpen={confirmModal.isOpen}
-        onClose={closeModal}
-        onConfirm={handleConfirmAction}
+        onClose={() => setConfirmModal({ ...confirmModal, isOpen: false })}
+        onConfirm={confirmRemoveItem}
         title={confirmModal.title}
         message={confirmModal.message}
-        confirmText="Hapus"
-        cancelText="Batal"
-        type="danger"
+        confirmText="Hapus" 
+        cancelText="Batal" 
+        type="danger" 
       />
 
-      <div className="max-w-7xl mx-auto px-6 py-12">
-        
-        <button
-          onClick={() => navigate('/shop')}
-          className="flex items-center gap-2 text-gray-600 hover:text-red-900 transition mb-8 group"
-        >
-          <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-          Lanjut Belanja
-        </button>
-
-        <div className="flex items-center justify-between mb-8">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-red-900 rounded-full flex items-center justify-center">
-              <ShoppingCart className="w-6 h-6 text-white" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900">Keranjang Belanja</h1>
-              <p className="text-gray-600">{cartItems.length} produk</p>
-            </div>
-          </div>
-
-          {cartItems.length > 0 && (
-            <button
-              onClick={clearCart}
-              disabled={updating}
-              className="flex items-center gap-2 px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed font-semibold"
-            >
-              <X className="w-5 h-5" />
-              Kosongkan Keranjang
-            </button>
-          )}
-        </div>
-
-        {cartItems.length === 0 ? (
-          <div className="bg-white rounded-2xl shadow-lg p-12 text-center">
-            <div className="w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-6">
-              <ShoppingBag className="w-12 h-12 text-gray-400" />
-            </div>
-            <h2 className="text-2xl font-bold text-gray-900 mb-3">Keranjang Kosong</h2>
-            <p className="text-gray-600 mb-8">Belum ada produk di keranjang Anda</p>
-            <button
-              onClick={() => navigate('/shop')}
-              className="px-8 py-3 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition inline-flex items-center gap-2"
-            >
-              <ShoppingBag className="w-5 h-5" />
-              Mulai Belanja
-            </button>
-          </div>
-        ) : (
-          <div className="grid lg:grid-cols-3 gap-8">
-            
-            <div className="lg:col-span-2 space-y-4">
-              {cartItems.map((item) => {
-                const imageUrl = getImageUrl(item.foto);
-                const price = parseInt(item.harga || 0);
-                const quantity = parseInt(item.quantity || 1);
-                const subtotal = price * quantity;
-
-                return (
-                  <div key={item.id} className="bg-white rounded-2xl shadow-lg p-6 hover:shadow-xl transition">
-                    <div className="flex gap-6">
-                      
-                      <div className="flex-shrink-0">
-                        <div className="w-32 h-32 bg-gray-100 rounded-xl overflow-hidden">
-                          <img
-                            src={imageUrl}
-                            alt={item.nama || 'Produk'}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              e.target.src = 'https://via.placeholder.com/150x150/7f1d1d/ffffff?text=Batik';
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex-1">
-                        <div className="flex justify-between items-start mb-3">
-                          <div>
-                            <h3 className="text-lg font-bold text-gray-900 mb-1">
-                              {item.nama || 'Nama produk tidak tersedia'}
-                            </h3>
-                            {item.size && (
-                              <p className="text-sm text-gray-600">
-                                Ukuran: <span className="font-semibold text-red-900">{item.size}</span>
-                              </p>
-                            )}
-                          </div>
-                          <button
-                            onClick={() => removeItem(item.id)}
-                            disabled={updating}
-                            className="text-red-600 hover:text-red-800 hover:bg-red-50 p-2 rounded-lg transition disabled:opacity-50"
-                            title="Hapus produk"
-                          >
-                            <Trash2 className="w-5 h-5" />
-                          </button>
-                        </div>
-
-                        <p className="text-2xl font-bold text-red-900 mb-4">
-                          Rp {price.toLocaleString('id-ID')}
-                        </p>
-
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3 bg-gray-50 rounded-lg p-2">
-                            <button
-                              onClick={() => updateQuantity(item.id, quantity - 1)}
-                              disabled={quantity <= 1 || updating}
-                              className="w-8 h-8 border border-gray-300 rounded-lg hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center transition"
-                            >
-                              <Minus className="w-4 h-4" />
-                            </button>
-                            <span className="text-lg font-bold text-gray-900 w-8 text-center">
-                              {quantity}
-                            </span>
-                            <button
-                              onClick={() => updateQuantity(item.id, quantity + 1)}
-                              disabled={updating}
-                              className="w-8 h-8 border border-gray-300 rounded-lg hover:bg-white disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center transition"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
-                          </div>
-
-                          <div className="text-right">
-                            <p className="text-sm text-gray-600">Subtotal</p>
-                            <p className="text-xl font-bold text-gray-900">
-                              Rp {subtotal.toLocaleString('id-ID')}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="lg:col-span-1">
-              <div className="bg-white rounded-2xl shadow-lg p-6 sticky top-24">
-                <h2 className="text-xl font-bold text-gray-900 mb-6">Ringkasan Belanja</h2>
-                
-                <div className="space-y-3 mb-6 pb-6 border-b">
-                  <div className="flex justify-between text-gray-600">
-                    <span>Subtotal ({cartItems.length} produk)</span>
-                    <span className="font-semibold">Rp {calculateTotal().toLocaleString('id-ID')}</span>
-                  </div>
-                  <div className="flex justify-between text-gray-600">
-                    <span>Ongkos Kirim</span>
-                    <span className="text-green-600 font-semibold">Dihitung di checkout</span>
-                  </div>
-                  <div className="flex justify-between text-gray-600">
-                    <span>Biaya Admin</span>
-                    <span className="text-gray-900 font-semibold">Rp 0</span>
-                  </div>
-                </div>
-
-                <div className="flex justify-between items-center mb-6 pb-6 border-b">
-                  <span className="text-lg font-bold text-gray-900">Total</span>
-                  <span className="text-2xl font-bold text-red-900">
-                    Rp {calculateTotal().toLocaleString('id-ID')}
-                  </span>
-                </div>
-
-                <button
-                  onClick={handleCheckout}
-                  disabled={updating || cartItems.length === 0}
-                  className="w-full py-4 bg-red-900 text-white font-bold rounded-xl hover:bg-red-800 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3 shadow-lg hover:shadow-xl"
-                >
-                  <CreditCard className="w-5 h-5" />
-                  {updating ? 'Memproses...' : 'Lanjut ke Pembayaran'}
-                </button>
-
-                <div className="mt-6 space-y-2 text-sm text-gray-600">
-                  <div className="flex items-center gap-2">
-                    <svg className="w-5 h-5 text-green-600 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span>Pembayaran aman & terpercaya</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <svg className="w-5 h-5 text-green-600 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span>Gratis retur 7 hari</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <svg className="w-5 h-5 text-green-600 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    <span>100% Batik Original</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

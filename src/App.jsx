@@ -1,16 +1,11 @@
-// src/App.jsx
-import { BrowserRouter } from 'react-router-dom';
-import AppRoutes from './routes/AppRoutes';
+import AppRoutes from "./routes/AppRoutes";
+import CustomCursor from "./components/CustomCursor";
 
 export default function App() {
   return (
-    <BrowserRouter
-      future={{
-        v7_startTransition: true,
-        v7_relativeSplatPath: true
-      }}
-    >
+    <>
+      <CustomCursor />
       <AppRoutes />
-    </BrowserRouter>
+    </>
   );
 }

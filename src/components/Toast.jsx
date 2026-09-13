@@ -1,6 +1,6 @@
 // src/components/Toast.jsx
-import { useEffect, useState } from 'react';
-import { CheckCircle, XCircle, AlertCircle, Info, X } from 'lucide-react';
+import { useEffect, useState } from'react';
+import { CheckCircle, XCircle, AlertCircle, Info, X } from'lucide-react';
 
 // Toast Container Component
 export function ToastContainer({ toasts, removeToast }) {
@@ -18,7 +18,7 @@ export function ToastContainer({ toasts, removeToast }) {
 }
 
 // Individual Toast Component
-function Toast({ id, type = 'success', title, message, duration = 3000, onClose }) {
+function Toast({ id, type ='success', title, message, duration = 3000, onClose }) {
   const [isExiting, setIsExiting] = useState(false);
   const [progress, setProgress] = useState(100);
 
@@ -53,77 +53,77 @@ function Toast({ id, type = 'success', title, message, duration = 3000, onClose 
     setIsExiting(true);
     setTimeout(() => {
       onClose();
-    }, 300);
+    }, 400); // Slightly longer for smoother exit
   };
 
   const config = {
     success: {
       icon: CheckCircle,
-      bgColor: 'bg-gradient-to-r from-green-50 to-emerald-50',
-      borderColor: 'border-green-500',
-      iconColor: 'text-green-600',
-      titleColor: 'text-green-900',
-      textColor: 'text-green-700',
-      progressColor: 'bg-green-500',
+      bgColor:'bg-white/80 backdrop-blur-xl',
+      borderColor:'border-emerald-500/20',
+      iconColor:'text-emerald-500',
+      titleColor:'text-gray-900',
+      textColor:'text-gray-500',
+      progressColor:'bg-emerald-500',
+      shadowColor:'shadow-[0_20px_40px_-15px_rgba(16,185,129,0.15)]',
     },
     error: {
       icon: XCircle,
-      bgColor: 'bg-gradient-to-r from-red-50 to-rose-50',
-      borderColor: 'border-red-500',
-      iconColor: 'text-red-600',
-      titleColor: 'text-red-900',
-      textColor: 'text-red-700',
-      progressColor: 'bg-red-500',
+      bgColor:'bg-white/80 backdrop-blur-xl',
+      borderColor:'border-rose-500/20',
+      iconColor:'text-rose-500',
+      titleColor:'text-gray-900',
+      textColor:'text-gray-500',
+      progressColor:'bg-rose-500',
+      shadowColor:'shadow-[0_20px_40px_-15px_rgba(244,63,94,0.15)]',
     },
     warning: {
       icon: AlertCircle,
-      bgColor: 'bg-gradient-to-r from-yellow-50 to-amber-50',
-      borderColor: 'border-yellow-500',
-      iconColor: 'text-yellow-600',
-      titleColor: 'text-yellow-900',
-      textColor: 'text-yellow-700',
-      progressColor: 'bg-yellow-500',
+      bgColor:'bg-white/80 backdrop-blur-xl',
+      borderColor:'border-amber-500/20',
+      iconColor:'text-amber-500',
+      titleColor:'text-gray-900',
+      textColor:'text-gray-500',
+      progressColor:'bg-amber-500',
+      shadowColor:'shadow-[0_20px_40px_-15px_rgba(245,158,11,0.15)]',
     },
     info: {
       icon: Info,
-      bgColor: 'bg-gradient-to-r from-blue-50 to-cyan-50',
-      borderColor: 'border-blue-500',
-      iconColor: 'text-blue-600',
-      titleColor: 'text-blue-900',
-      textColor: 'text-blue-700',
-      progressColor: 'bg-blue-500',
+      bgColor:'bg-white/80 backdrop-blur-xl',
+      borderColor:'border-sky-500/20',
+      iconColor:'text-sky-500',
+      titleColor:'text-gray-900',
+      textColor:'text-gray-500',
+      progressColor:'bg-sky-500',
+      shadowColor:'shadow-[0_20px_40px_-15px_rgba(14,165,233,0.15)]',
     },
   };
 
-  const { icon: Icon, bgColor, borderColor, iconColor, titleColor, textColor, progressColor } = config[type];
+  const { icon: Icon, bgColor, borderColor, iconColor, titleColor, textColor, progressColor, shadowColor } = config[type];
 
   return (
     <div
-      className={`
-        ${bgColor} ${borderColor}
-        border-l-4 rounded-xl shadow-2xl overflow-hidden
-        min-w-[320px] max-w-md
-        transform transition-all duration-300 ease-in-out pointer-events-auto
-        ${isExiting 
-          ? 'translate-x-full opacity-0 scale-95' 
-          : 'translate-x-0 opacity-100 scale-100'
-        }
-      `}
+      className={`${bgColor} ${borderColor} ${shadowColor}
+      border rounded-2xl overflow-hidden
+      min-w-[320px] max-w-md
+      transform transition-all duration-500 cubic-bezier(0.22, 1, 0.36, 1) pointer-events-auto
+      ${isExiting 
+      ?'translate-x-full opacity-0 scale-95':'-translate-x-0 opacity-100 scale-100'}`}
     >
-      <div className="p-4 pr-12 relative">
-        <div className="flex items-start gap-3">
+      <div className="p-5 pr-12 relative">
+        <div className="flex items-start gap-4">
           <div className={`${iconColor} flex-shrink-0 mt-0.5`}>
-            <Icon className="w-6 h-6" />
+            <Icon className="w-6 h-6" strokeWidth={2.5}/>
           </div>
           
           <div className="flex-1 min-w-0">
             {title && (
-              <h4 className={`font-bold ${titleColor} mb-1 text-sm`}>
+              <h4 className={`font-black uppercase tracking-[0.2em] text-[10px] ${titleColor} mb-1.5`}>
                 {title}
               </h4>
             )}
             {message && (
-              <p className={`text-sm ${textColor} leading-relaxed`}>
+              <p className={`text-[11px] font-medium leading-relaxed ${textColor}`}>
                 {message}
               </p>
             )}
@@ -131,18 +131,18 @@ function Toast({ id, type = 'success', title, message, duration = 3000, onClose 
 
           <button
             onClick={handleClose}
-            className={`absolute top-3 right-3 ${iconColor} hover:opacity-70 transition`}
+            className="absolute top-4 right-4 text-gray-300 hover:text-gray-900 transition-all duration-300 p-1"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" strokeWidth={3}/>
           </button>
         </div>
       </div>
 
       {duration && (
-        <div className="h-1 bg-black/5">
+        <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-gray-100/30">
           <div
-            className={`h-full ${progressColor} transition-all ease-linear`}
-            style={{ width: `${progress}%` }}
+            className={`h-full ${progressColor} transition-all ease-linear shadow-[0_0_8px_rgba(0,0,0,0.1)]`}
+            style={{ width:`${progress}%`}}
           />
         </div>
       )}

@@ -1,21 +1,19 @@
-// src/pages/Profile.jsx
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  User, 
-  Mail, 
-  Phone, 
-  MapPin, 
-  Edit3, 
-  LogOut, 
-  Package, 
-  Heart, 
+import { motion } from 'framer-motion';
+import {
+  User,
+  Mail,
+  Phone,
+  MapPin,
+  Edit3,
+  LogOut,
+  Package,
   ShoppingBag,
-  CreditCard,
-  Settings,
   ChevronRight,
-  Home,
-  CheckCircle
+  ShieldCheck,
+  History,
+  Settings
 } from 'lucide-react';
 import { useToast } from '../components/ToastContext';
 import api from '../services/api';
@@ -23,7 +21,6 @@ import api from '../services/api';
 export default function Profile() {
   const navigate = useNavigate();
   const { toast } = useToast();
-  
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
 
@@ -34,79 +31,17 @@ export default function Profile() {
   const loadUserData = async () => {
     try {
       const token = localStorage.getItem('token');
-      console.log('=== PROFILE PAGE DEBUG ===');
-      console.log('🔑 Token exists:', !!token);
-      console.log('🔑 Token preview:', token?.substring(0, 30));
-      
       if (!token) {
-        console.log('❌ No token found, redirecting to login');
         navigate('/login');
         return;
       }
 
-      // Try multiple possible keys for user_id
-      const userId = localStorage.getItem('user_id') || 
-                     localStorage.getItem('user_email') ||
-                     localStorage.getItem('userId');
-      
-      console.log('👤 User ID:', userId);
-      console.log('📦 All localStorage keys:', Object.keys(localStorage));
-
-      // If no userId, try to get from token verification
-      if (!userId) {
-        console.log('⚠️ No user_id found, trying to verify token...');
-        
-        try {
-          const verifyResponse = await api.get('/auth/verify-token');
-          console.log('✅ Verify response:', verifyResponse.data);
-          
-          const verifiedUserId = verifyResponse.data.user?.id || 
-                                 verifyResponse.data.id ||
-                                 verifyResponse.data.user?.user_id;
-          
-          if (verifiedUserId) {
-            localStorage.setItem('user_id', verifiedUserId.toString());
-            console.log('✅ Got user_id from verify:', verifiedUserId);
-          } else {
-            console.log('❌ Could not get user_id from verify');
-            toast.error('Sesi Berakhir', 'Silakan login kembali');
-            localStorage.clear();
-            navigate('/login');
-            return;
-          }
-        } catch (verifyErr) {
-          console.error('❌ Token verification failed:', verifyErr);
-          toast.error('Sesi Berakhir', 'Silakan login kembali');
-          localStorage.clear();
-          navigate('/login');
-          return;
-        }
-      }
-
-      const finalUserId = localStorage.getItem('user_id');
-      console.log('📡 Fetching profile for user:', finalUserId);
-
-      const response = await api.get(`/users/${finalUserId}/profile`);
-      console.log('✅ Profile data received:', response.data);
-
+      // ✅ Use standard JWT route - server determines identity from token
+      const response = await api.get('/users/profile');
       setUser(response.data);
-
     } catch (err) {
-      console.error('❌ Failed to load profile:', err);
-      console.error('Error details:', {
-        status: err.response?.status,
-        data: err.response?.data,
-        message: err.message
-      });
-      
       if (err.response?.status === 401 || err.response?.status === 403) {
-        console.log('❌ Unauthorized, clearing storage and redirecting');
         toast.error('Sesi Berakhir', 'Silakan login kembali');
-        localStorage.clear();
-        navigate('/login');
-      } else if (err.response?.status === 404) {
-        console.log('❌ User not found');
-        toast.error('User Tidak Ditemukan', 'Silakan login kembali');
         localStorage.clear();
         navigate('/login');
       } else {
@@ -118,275 +53,239 @@ export default function Profile() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('user_id');
-    localStorage.removeItem('user_email');
+    localStorage.clear();
     toast.success('Berhasil Logout', 'Sampai jumpa kembali!');
-    setTimeout(() => {
-      navigate('/login');
-    }, 500);
+    navigate('/login');
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-red-50 via-amber-50 to-orange-50">
-        <div className="text-center">
-          <div className="inline-block w-12 h-12 border-4 border-red-900 border-t-transparent rounded-full animate-spin mb-4"></div>
-          <p className="text-gray-600 font-medium">Memuat profil...</p>
-        </div>
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="w-10 h-10 border-4 border-[#8B1E1E] border-t-transparent rounded-full animate-spin"></div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-red-50 via-amber-50 to-orange-50 pb-20">
-      
-      {/* Decorative Background Pattern */}
-      <div className="absolute inset-0 opacity-5 pointer-events-none">
-        <div className="absolute top-0 left-0 w-64 h-64 bg-red-900 rounded-full filter blur-3xl"></div>
-        <div className="absolute bottom-0 right-0 w-96 h-96 bg-amber-900 rounded-full filter blur-3xl"></div>
-      </div>
+    <div className="min-h-screen bg-[#FFFFFF] pb-16 transition-colors duration-300 selection:bg-[#8B1E1E]/10 selection:text-[#8B1E1E]">
 
-      <div className="max-w-6xl mx-auto px-6 py-12 relative">
-        
-        {/* Header Section with Batik Pattern */}
-        <div className="bg-gradient-to-r from-red-900 via-red-800 to-amber-900 rounded-3xl shadow-2xl p-8 mb-8 relative overflow-hidden">
-          
-          {/* Batik-inspired Pattern Overlay */}
-          <div className="absolute inset-0 opacity-10">
-            <svg className="w-full h-full" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <pattern id="batik-pattern" x="0" y="0" width="100" height="100" patternUnits="userSpaceOnUse">
-                  <circle cx="25" cy="25" r="15" fill="white" opacity="0.3"/>
-                  <circle cx="75" cy="75" r="15" fill="white" opacity="0.3"/>
-                  <path d="M 0 50 Q 25 25, 50 50 T 100 50" stroke="white" strokeWidth="2" fill="none" opacity="0.2"/>
-                </pattern>
-              </defs>
-              <rect width="100%" height="100%" fill="url(#batik-pattern)"/>
-            </svg>
-          </div>
-
-          <div className="relative z-10 flex items-center gap-6">
-            {/* Avatar */}
-            <div className="relative">
-              <div className="w-28 h-28 bg-white rounded-full flex items-center justify-center shadow-xl border-4 border-amber-200">
-                <User className="w-14 h-14 text-red-900" />
-              </div>
-              <div className="absolute -bottom-2 -right-2 w-10 h-10 bg-green-500 rounded-full flex items-center justify-center border-4 border-white shadow-lg">
-                <CheckCircle className="w-5 h-5 text-white" />
-              </div>
-            </div>
-
-            {/* User Info */}
-            <div className="flex-1">
-              <h1 className="text-3xl font-bold text-white mb-2">
-                {user?.nama || user?.display_name || 'Pengguna'}
-              </h1>
-              <div className="flex items-center gap-2 text-amber-100 mb-3">
-                <Mail className="w-4 h-4" />
-                <span className="text-sm">{user?.email || '-'}</span>
-              </div>
-              {user?.telepon && (
-                <div className="flex items-center gap-2 text-amber-100">
-                  <Phone className="w-4 h-4" />
-                  <span className="text-sm">{user.telepon}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Edit Button */}
-            <button
-              onClick={() => navigate('/edit-profile')}
-              className="px-6 py-3 bg-white text-red-900 font-bold rounded-xl hover:bg-amber-50 transition shadow-lg hover:shadow-xl flex items-center gap-2 group"
-            >
-              <Edit3 className="w-5 h-5 group-hover:rotate-12 transition-transform" />
-              Edit Profil
-            </button>
-          </div>
+      {/* COMPACT HEADER */}
+      <section className="bg-[#1C1C1C] border-b border-white/5 relative z-20 pt-32 pb-10 flex items-center justify-center overflow-hidden">
+        <div className="absolute inset-0 z-0">
+          <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-[#8B1E1E]/5 rounded-full blur-[100px]"></div>
         </div>
 
-        <div className="grid lg:grid-cols-3 gap-6">
-          
-          {/* Left Column - Quick Stats */}
-          <div className="lg:col-span-1 space-y-6">
-            
-            {/* Stats Cards */}
-            <div className="bg-white rounded-2xl shadow-lg p-6">
-              <h2 className="text-lg font-bold text-gray-900 mb-4">Aktivitas Saya</h2>
-              
-              <div className="space-y-4">
-                <div className="flex items-center gap-4 p-4 bg-gradient-to-r from-red-50 to-amber-50 rounded-xl">
-                  <div className="w-12 h-12 bg-red-900 rounded-full flex items-center justify-center">
-                    <Package className="w-6 h-6 text-white" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm text-gray-600">Total Pesanan</p>
-                    <p className="text-2xl font-bold text-gray-900">0</p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 p-4 bg-gradient-to-r from-amber-50 to-orange-50 rounded-xl">
-                  <div className="w-12 h-12 bg-amber-600 rounded-full flex items-center justify-center">
-                    <ShoppingBag className="w-6 h-6 text-white" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="text-sm text-gray-600">Produk Dibeli</p>
-                    <p className="text-2xl font-bold text-gray-900">0</p>
-                  </div>
-                </div>
+        <div className="container mx-auto px-6 relative z-10 text-center">
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.8 }}
+          >
+            <h1 className="text-xl md:text-3xl font-outfit font-bold text-white uppercase leading-none tracking-[0.3em] mb-4">
+              Dashboard <span className="opacity-40">Pribadi.</span>
+            </h1>
+            <div className="flex items-center justify-center gap-6">
+              <div className="flex flex-col items-center">
+                <h2 className="text-sm md:text-base font-outfit font-bold text-white uppercase tracking-widest">{user?.nama || 'Pelanggan'}</h2>
+                <p className="text-white/30 font-inter text-[9px] tracking-[0.3em] uppercase">{user?.email || '-'}</p>
               </div>
             </div>
+          </motion.div>
+        </div>
+      </section>
 
-            {/* Quick Actions */}
-            <div className="bg-white rounded-2xl shadow-lg p-6">
-              <h2 className="text-lg font-bold text-gray-900 mb-4">Aksi Cepat</h2>
-              
-              <div className="space-y-2">
-                <button
-                  onClick={() => navigate('/shop')}
-                  className="w-full flex items-center justify-between p-4 bg-gray-50 hover:bg-red-50 rounded-xl transition group"
-                >
-                  <div className="flex items-center gap-3">
-                    <Home className="w-5 h-5 text-red-900" />
-                    <span className="font-semibold text-gray-900">Belanja Sekarang</span>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                </button>
+      <div className="container mx-auto px-6 mt-8 relative z-30">
 
-                <button
-                  onClick={() => navigate('/cart')}
-                  className="w-full flex items-center justify-between p-4 bg-gray-50 hover:bg-red-50 rounded-xl transition group"
-                >
-                  <div className="flex items-center gap-3">
-                    <ShoppingBag className="w-5 h-5 text-red-900" />
-                    <span className="font-semibold text-gray-900">Lihat Keranjang</span>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                </button>
+        {/* 2. OVERVIEW ACTION CARDS */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+          {[
+            { label: 'Alamat Pengiriman', icon: MapPin, sub: 'Lokasi Mahakarya Utama', path: '#address' },
+            { label: 'Pengaturan Akun', icon: Settings, sub: 'Personalisasi Akses', path: '/edit-profile' }
+          ].map((item, idx) => (
+            <motion.div
+              key={idx}
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.1 * idx }}
+              onClick={() => item.path.startsWith('/') ? navigate(item.path) : document.getElementById(item.path.substring(1))?.scrollIntoView({ behavior: 'smooth' })}
+              className="group bg-white p-4 border border-[#E5E5E5] hover:border-[#D4AF37]/30 transition-all duration-700 shadow-sm hover:shadow-2xl rounded-sm cursor-pointer relative overflow-hidden"
+            >
+              <div className="absolute top-0 right-0 w-24 h-24 bg-gray-50 rounded-bl-full -z-0 group-hover:bg-[#8B1E1E]/5 transition-colors"></div>
+              <div className="relative z-10 flex flex-col items-center text-center">
+                <item.icon className="w-6 h-6 text-[#1C1C1C] mb-4 group-hover:text-[#8B1E1E] transition-colors" />
+                <h3 className="text-[14px] font-outfit font-bold text-[#1C1C1C] uppercase tracking-[0.2em] mb-2">{item.label}</h3>
+                <p className="text-[9px] font-outfit font-bold text-gray-400 uppercase tracking-widest opacity-60">{item.sub}</p>
               </div>
-            </div>
+            </motion.div>
+          ))}
+        </div>
 
-          </div>
+        <div className="grid lg:grid-cols-12 gap-12">
 
-          {/* Right Column - Details */}
-          <div className="lg:col-span-2 space-y-6">
-            
-            {/* Shipping Address */}
-            <div className="bg-white rounded-2xl shadow-lg p-8">
-              <div className="flex items-center justify-between mb-6">
-                <h2 className="text-xl font-bold text-gray-900 flex items-center gap-2">
-                  <MapPin className="w-6 h-6 text-red-900" />
-                  Alamat Pengiriman
-                </h2>
-                <button
-                  onClick={() => navigate('/edit-profile')}
-                  className="text-red-900 hover:text-red-700 font-semibold text-sm flex items-center gap-1 group"
-                >
-                  <Edit3 className="w-4 h-4 group-hover:rotate-12 transition-transform" />
-                  Ubah
-                </button>
-              </div>
-
-              {user?.shippingAddress ? (
-                <div className="bg-gradient-to-br from-red-50 to-amber-50 rounded-xl p-6 border-2 border-red-100">
-                  <div className="space-y-4">
-                    <div>
-                      <p className="text-sm text-gray-600 mb-1">Nama Penerima</p>
-                      <p className="text-lg font-bold text-gray-900">
-                        {user.shippingAddress.fullName || '-'}
-                      </p>
-                    </div>
-
-                    <div className="grid md:grid-cols-2 gap-4">
-                      <div>
-                        <p className="text-sm text-gray-600 mb-1">Nomor Telepon</p>
-                        <p className="font-semibold text-gray-900 flex items-center gap-2">
-                          <Phone className="w-4 h-4 text-red-900" />
-                          {user.shippingAddress.phone || '-'}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-sm text-gray-600 mb-1">Kode Pos</p>
-                        <p className="font-semibold text-gray-900">
-                          {user.shippingAddress.postalCode || '-'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div>
-                      <p className="text-sm text-gray-600 mb-1">Alamat Lengkap</p>
-                      <p className="text-gray-900 leading-relaxed">
-                        {user.shippingAddress.address || '-'}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-sm text-gray-600 mb-1">Kota</p>
-                      <p className="font-semibold text-gray-900">
-                        {user.shippingAddress.city || '-'}
-                      </p>
-                    </div>
-
-                    {user.shippingAddress.notes && (
-                      <div className="pt-4 border-t border-red-200">
-                        <p className="text-sm text-gray-600 mb-1">Catatan</p>
-                        <p className="text-gray-700 italic">
-                          "{user.shippingAddress.notes}"
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="text-center py-12 bg-gray-50 rounded-xl">
-                  <MapPin className="w-16 h-16 text-gray-300 mx-auto mb-4" />
-                  <p className="text-gray-600 mb-4">Belum ada alamat pengiriman</p>
+          {/* 3. SIDEBAR NAVIGATION */}
+          <div className="lg:col-span-3">
+            <div className="bg-white p-4 border border-[#E5E5E5] shadow-xl rounded-sm sticky top-30">
+              <nav className="space-y-4">
+                {[
+                  { id: 'profile', label: 'Dashboard Pribadi', icon: User, path: '/profile' }
+                ].map((item) => (
                   <button
-                    onClick={() => navigate('/edit-profile')}
-                    className="px-6 py-2 bg-red-900 text-white font-bold rounded-lg hover:bg-red-800 transition"
+                    key={item.id}
+                    onClick={() => navigate(item.path)}
+                    className={`w-full flex items-center gap-4 px-4 py-3 transition-all text-[11px] font-outfit font-bold uppercase tracking-[0.2em] relative group ${
+                      item.id === 'profile' ? 'text-[#8B1E1E]' : 'text-[#1C1C1C]/40 hover:text-[#1C1C1C]'
+                    }`}
                   >
-                    Tambah Alamat
+                    <div className={`w-1 h-full absolute left-0 bg-[#8B1E1E] transition-all duration-500 rounded-full ${item.id === 'profile' ? 'opacity-100 scale-y-100' : 'opacity-0 scale-y-50'}`}></div>
+                    <item.icon className="w-4 h-4" />
+                    {item.label}
+                  </button>
+                ))}
+                <div className="pt-6 mt-6 border-t border-[#E5E5E5]">
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-4 px-4 py-3 text-[11px] font-outfit font-bold uppercase tracking-[0.2em] text-[#8B1E1E] hover:bg-red-50 transition-all rounded-sm"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    Keluar Sesi
                   </button>
                 </div>
-              )}
+              </nav>
             </div>
+          </div>
 
-            {/* Menu Options */}
-            <div className="bg-white rounded-2xl shadow-lg p-6">
-              <h2 className="text-xl font-bold text-gray-900 mb-6">Pengaturan Akun</h2>
-              
-              <div className="space-y-3">
-                <button className="w-full flex items-center justify-between p-4 bg-gray-50 hover:bg-red-50 rounded-xl transition group">
-                  <div className="flex items-center gap-3">
-                    <Package className="w-5 h-5 text-red-900" />
-                    <div className="text-left">
-                      <p className="font-semibold text-gray-900">Riwayat Pesanan</p>
-                      <p className="text-sm text-gray-600">Lihat semua pesanan Anda</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-gray-400 group-hover:translate-x-1 transition-transform" />
-                </button>
+          {/* 4. MAIN CONTENT PANELS */}
+          <div className="lg:col-span-9 space-y-6">
 
-                {/* Logout Button */}
-                <button
-                  onClick={handleLogout}
-                  className="w-full flex items-center justify-between p-4 bg-red-50 hover:bg-red-100 rounded-xl transition group border-2 border-red-200"
+            {/* Informational Panel: Personal */}
+            <motion.div
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              className="bg-white border border-[#E5E5E5] hover:border-[#D4AF37]/30 transition-all duration-700 shadow-sm hover:shadow-2xl rounded-sm group overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-[#E5E5E5] flex items-center justify-between bg-white group-hover:bg-gray-50/20 transition-colors">
+                <div>
+                  <h2 className="text-[16px] font-outfit font-bold text-[#1C1C1C] uppercase tracking-[0.3em]">Informasi Pribadi</h2>
+                  <p className="text-[11px] font-outfit font-medium text-gray-400 uppercase tracking-widest mt-1">Data akun sentral Anda</p>
+                </div>
+                <button 
+                  onClick={() => navigate('/edit-profile')}
+                  className="px-6 py-3 bg-[#1C1C1C] text-white text-[11px] font-outfit font-bold uppercase tracking-widest hover:bg-[#8B1E1E] transition-all rounded-sm shadow-lg"
                 >
-                  <div className="flex items-center gap-3">
-                    <LogOut className="w-5 h-5 text-red-700" />
-                    <div className="text-left">
-                      <p className="font-semibold text-red-700">Keluar</p>
-                      <p className="text-sm text-red-600">Logout dari akun Anda</p>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-red-400 group-hover:translate-x-1 transition-transform" />
+                  Ubah Profil
                 </button>
               </div>
-            </div>
+              <div className="p-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="space-y-4">
+                    <label className="text-[11px] font-outfit font-bold text-gray-400 uppercase tracking-[0.3em]">Nama Lengkap Sesuai Identitas</label>
+                    <p className="text-base md:text-lg font-outfit font-bold text-[#1C1C1C] uppercase tracking-tight">{user?.nama || '-'}</p>
+                  </div>
+                  <div className="space-y-4">
+                    <label className="text-[11px] font-outfit font-bold text-gray-400 uppercase tracking-[0.3em]">Email Korespondensi</label>
+                    <p className="text-base md:text-lg font-outfit font-bold text-[#1C1C1C] tracking-tight">{user?.email || '-'}</p>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+
+            {/* Informational Panel: Shipping */}
+            <motion.div
+              id="address"
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.2 }}
+              className="bg-white border border-[#E5E5E5] hover:border-[#D4AF37]/30 transition-all duration-700 shadow-sm hover:shadow-2xl rounded-sm group overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-[#E5E5E5] flex items-center justify-between bg-white group-hover:bg-gray-50/20 transition-colors">
+                <div>
+                  <h2 className="text-[16px] font-outfit font-bold text-[#1C1C1C] uppercase tracking-[0.3em]">Destinasi Pengiriman</h2>
+                  <p className="text-[11px] font-outfit font-medium text-gray-400 uppercase tracking-widest mt-1">Lokasi esensial pengiriman mahakarya</p>
+                </div>
+                <button 
+                  onClick={() => navigate('/edit-profile')}
+                  className="px-6 py-3 bg-[#1C1C1C] text-white text-[11px] font-outfit font-bold uppercase tracking-widest hover:bg-[#8B1E1E] transition-all rounded-sm shadow-lg"
+                >
+                  Ubah Alamat
+                </button>
+              </div>
+              <div className="p-6">
+                {user?.shippingAddress ? (
+                  <div className="space-y-6">
+                    <div className="flex flex-col md:flex-row gap-16">
+                      <div className="space-y-4">
+                        <label className="text-[11px] font-outfit font-bold text-gray-400 uppercase tracking-[0.3em]">Penerima Paket</label>
+                        <p className="text-base md:text-lg font-outfit font-bold text-[#1C1C1C] uppercase tracking-tight">{user.shippingAddress.fullName || '-'}</p>
+                      </div>
+                      <div className="space-y-4">
+                        <label className="text-[11px] font-outfit font-bold text-gray-400 uppercase tracking-[0.3em]">Nomor Telepon Aktif</label>
+                        <p className="text-base md:text-lg font-outfit font-bold text-[#1C1C1C] tracking-tight">{user.shippingAddress.phone || '-'}</p>
+                      </div>
+                    </div>
+                    <div className="space-y-4">
+                      <label className="text-[11px] font-outfit font-bold text-gray-400 uppercase tracking-[0.3em]">Alamat Lengkap Pengiriman</label>
+                      <p className="text-lg font-outfit text-[#1C1C1C] leading-relaxed max-w-2xl">
+                        {user.shippingAddress.address || '-'}
+                      </p>
+                      <div className="pt-4 border-t border-[#E5E5E5] mt-6 flex items-center gap-4">
+                        <MapPin size={14} className="text-[#8B1E1E]" />
+                        <span className="text-[12px] font-outfit font-bold text-[#1C1C1C] uppercase tracking-[0.2em]">
+                          {user.shippingAddress.city || '-'}, {user.shippingAddress.postalCode || '-'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-20 text-center">
+                    <div className="w-20 h-20 bg-gray-50 rounded-full flex items-center justify-center mx-auto mb-8 border border-gray-100">
+                      <MapPin className="w-8 h-8 text-gray-200" />
+                    </div>
+                    <p className="text-[11px] font-outfit text-gray-400 mb-10 tracking-widest">Belum ada identitas pengiriman yang tersinkronisasi.</p>
+                    <button
+                      onClick={() => navigate('/edit-profile')}
+                      className="px-12 py-5 bg-[#1C1C1C] text-white text-[10px] font-bold uppercase tracking-widest hover:bg-[#8B1E1E] transition-all duration-500 rounded-sm shadow-xl"
+                    >
+                      Konfigurasi Alamat Baru
+                    </button>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+
+
+            {/* Informational Panel: Security */}
+            <motion.div
+              id="security"
+              initial={{ opacity: 0, x: 20 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: 0.4 }}
+              className="bg-white border border-[#E5E5E5] hover:border-[#D4AF37]/30 transition-all duration-700 shadow-sm hover:shadow-2xl rounded-sm group overflow-hidden"
+            >
+              <div className="px-6 py-4 border-b border-[#E5E5E5] bg-white group-hover:bg-gray-50/20 transition-colors">
+                <h2 className="text-[16px] font-outfit font-bold text-[#1C1C1C] uppercase tracking-[0.3em]">Pengaturan Keamanan</h2>
+                <p className="text-[11px] font-outfit font-medium text-gray-400 uppercase tracking-widest mt-1">Proteksi data dan akses akun</p>
+              </div>
+              <div className="p-6 flex flex-col md:flex-row items-center justify-between gap-6">
+                <div className="flex items-center gap-8">
+                  <div className="p-5 bg-[#1A0505] rounded-sm">
+                    <ShieldCheck className="w-8 h-8 text-[#D4AF37]" />
+                  </div>
+                  <div className="text-left space-y-4">
+                    <h3 className="text-lg md:text-xl font-outfit font-bold text-[#1C1C1C] uppercase tracking-tight">Kredensial Login</h3>
+                    <p className="text-[12px] font-outfit font-medium text-gray-400 uppercase tracking-[0.1em] leading-relaxed max-w-sm">Jaga keamanan akun Anda dengan pembaruan sandi secara berkala.</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => navigate('/edit-profile?fokus=password')}
+                  className="px-10 py-5 border border-[#1C1C1C] text-[12px] font-bold uppercase tracking-widest text-[#1C1C1C] hover:bg-[#1C1C1C] hover:text-white transition-all duration-500 rounded-sm"
+                >
+                  Ubah Kredensial Akses
+                </button>
+              </div>
+            </motion.div>
 
           </div>
         </div>
-
       </div>
     </div>
   );

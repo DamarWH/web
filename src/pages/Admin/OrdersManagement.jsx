@@ -1,1095 +1,690 @@
 // src/pages/Admin/OrdersManagement.jsx
-import React, { useState, useEffect } from 'react';
-import { 
-  Search, Filter, Package, Clock, Truck, 
-  CheckCircle, XCircle, User, MapPin,
-  Phone, Mail, CreditCard, FileText, Printer,
-  Edit, Download, X
+// Logic mirrors transaksi.dart (list page)
+// Detail view delegates to OrderDetail.jsx (mirrors transaksidetail.dart)
+
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  Search, Filter, Package, Truck,
+  CheckCircle, XCircle, User,
+  FileText, RefreshCw, AlertCircle, Loader2
 } from 'lucide-react';
 import jsPDF from 'jspdf';
+import { useToast } from '../../components/ToastContext';
+import OrderDetail from './OrderDetail';
+import api from '../../services/api';
+import { getImageUrl } from '../../services/api';
 
-const BASE_URL = "http://103.175.219.112:3000";
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const formatPrice = (price) => {
-  return price.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-};
+/** Format harga — mirrors _formatPrice() in transaksi.dart */
+const formatPrice = (price) =>
+  (price ?? 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-const getToken = () => localStorage.getItem('token') || '';
-
+/** Format tanggal panjang locale Indonesia */
 const formatDate = (dateString) => {
   if (!dateString) return 'Tanggal tidak tersedia';
   try {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('id-ID', {
-      day: 'numeric',
-      month: 'long',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
+    return new Date(dateString).toLocaleDateString('id-ID', {
+      day: 'numeric', month: 'long', year: 'numeric',
+      hour: '2-digit', minute: '2-digit',
     });
-  } catch (e) {
+  } catch {
     return 'Tanggal tidak valid';
   }
 };
 
-const OrdersManagement = () => {
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState('all');
-  const [selectedOrder, setSelectedOrder] = useState(null);
-  const [showDetailModal, setShowDetailModal] = useState(false);
-  const [trackingNumber, setTrackingNumber] = useState('');
-  const [showTrackingModal, setShowTrackingModal] = useState(false);
+/**
+ * Safe item parser — mirrors _mapOrderToTransaction items block in transaksi.dart
+ * Always uses try-catch, returns [] on failure
+ */
+const parseItems = (raw) => {
+  if (!raw) return [];
+  if (typeof raw === 'string') {
+    try { return JSON.parse(raw); } catch { return []; }
+  }
+  if (Array.isArray(raw)) return raw;
+  return [];
+};
 
-  const statusFilters = [
-    { value: 'all', label: 'Semua', color: 'gray' },
-    { value: 'pending', label: 'Menunggu', color: 'orange' },
-    { value: 'paid', label: 'Dibayar', color: 'blue' },
-    { value: 'processing', label: 'Diproses', color: 'indigo' },
-    { value: 'shipping', label: 'Dikirim', color: 'purple' },
-    { value: 'completed', label: 'Selesai', color: 'green' },
-    { value: 'cancelled', label: 'Dibatalkan', color: 'red' },
-  ];
+// ─── HTTP error messages — mirrors _statusError() in admin_order_service.dart ─
 
-  useEffect(() => {
-    fetchOrders();
-  }, [selectedFilter]);
+const httpErrorMessage = (code) => {
+  switch (code) {
+    case 400: return 'Permintaan tidak valid';
+    case 401: return 'Sesi habis, silakan login ulang';
+    case 403: return 'Akses ditolak';
+    case 404: return 'Data tidak ditemukan';
+    case 500: return 'Server error, coba lagi nanti';
+    default: return `Server error: ${code}`;
+  }
+};
 
-  const fetchOrders = async () => {
-    setLoading(true);
-    try {
-      const url = selectedFilter === 'all' 
-        ? `${BASE_URL}/admin/orders`
-        : `${BASE_URL}/admin/orders?status=${selectedFilter}`;
+// ─── Status helpers ───────────────────────────────────────────────────────────
+// Mirrors _statusColor() + _statusLabel() + getStatusBadgeClass in transaksi.dart
 
-      const response = await fetch(url, {
-        headers: {
-          'Authorization': `Bearer ${getToken()}`,
-          'Accept': 'application/json',
-        },
-      });
+const STATUS_META = {
+  tertunda: { label: 'Menunggu', badgeCls: 'bg-amber-100 text-amber-700', dot: 'bg-amber-500', filterActive: 'bg-amber-600 text-white shadow-lg' },
+  dibayar: { label: 'Dibayar', badgeCls: 'bg-blue-100 text-blue-700', dot: 'bg-blue-500', filterActive: 'bg-blue-600 text-white shadow-lg' },
+  diproses: { label: 'Diproses', badgeCls: 'bg-indigo-100 text-indigo-700', dot: 'bg-indigo-500', filterActive: 'bg-indigo-600 text-white shadow-lg' },
+  dikirim: { label: 'Dikirim', badgeCls: 'bg-purple-100 text-purple-700', dot: 'bg-purple-500', filterActive: 'bg-purple-600 text-white shadow-lg' },
+  selesai: { label: 'Selesai', badgeCls: 'bg-green-100 text-green-700', dot: 'bg-green-500', filterActive: 'bg-green-600 text-white shadow-lg' },
+  dibatalkan: { label: 'Dibatalkan', badgeCls: 'bg-red-100 text-red-700', dot: 'bg-red-500', filterActive: 'bg-red-600 text-white shadow-lg' },
+  all: { label: 'Semua', badgeCls: 'bg-gray-100 text-gray-700', dot: 'bg-gray-400', filterActive: 'bg-gray-700 text-white shadow-lg' },
+};
 
-      if (response.ok) {
-        const data = await response.json();
-        setOrders(data.orders || []);
-      }
-    } catch (error) {
-      console.error('Error fetching orders:', error);
-    } finally {
-      setLoading(false);
-    }
+const getStatusMeta = (status) =>
+  STATUS_META[status?.toLowerCase()] ?? {
+    label: status ?? '-', badgeCls: 'bg-gray-100 text-gray-700',
+    dot: 'bg-gray-400', filterActive: 'bg-gray-600 text-white shadow-lg',
   };
 
-  const updateOrderStatus = async (orderId, newStatus) => {
-    try {
-      const response = await fetch(`${BASE_URL}/admin/orders/${orderId}/status`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ status: newStatus })
-      });
+const StatusBadge = ({ status }) => {
+  const m = getStatusMeta(status);
+  return (
+    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${m.badgeCls}`}>
+      <span className={`w-1.5 h-1.5 rounded-full ${m.dot}`} />
+      {m.label}
+    </span>
+  );
+};
 
-      if (response.ok) {
-        alert('Status pesanan berhasil diperbarui');
-        fetchOrders();
-        setShowDetailModal(false);
-      } else {
-        alert('Gagal memperbarui status');
-      }
-    } catch (error) {
-      console.error('Error updating status:', error);
-      alert('Terjadi kesalahan');
-    }
-  };
+// ─── Status filter tabs config ────────────────────────────────────────────────
+// Mirrors _statusFilters map in transaksi.dart
 
-  const addTrackingNumber = async () => {
-    if (!trackingNumber.trim()) {
-      alert('Nomor resi tidak boleh kosong');
-      return;
-    }
+const STATUS_FILTERS = [
+  { value: 'all', label: 'Semua' },
+  { value: 'tertunda', label: 'Menunggu' },
+  { value: 'dibayar', label: 'Dibayar' },
+  { value: 'diproses', label: 'Diproses' },
+  { value: 'dikirim', label: 'Dikirim' },
+  { value: 'selesai', label: 'Selesai' },
+  { value: 'dibatalkan', label: 'Dibatalkan' },
+];
 
-    try {
-      const response = await fetch(`${BASE_URL}/admin/orders/${selectedOrder.id}/tracking`, {
-        method: 'PUT',
-        headers: {
-          'Authorization': `Bearer ${getToken()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ 
-          trackingNumber: trackingNumber.trim(),
-          status: 'shipping' 
-        })
-      });
+// ─── Pick List PDF ────────────────────────────────────────────────────────────
+// printPickList is a web-only feature (no Flutter equivalent) — kept as-is
 
-      if (response.ok) {
-        alert('Nomor resi berhasil ditambahkan');
-        setShowTrackingModal(false);
-        setTrackingNumber('');
-        fetchOrders();
-        const updatedOrder = { ...selectedOrder, tracking_number: trackingNumber.trim(), status: 'shipping' };
-        setSelectedOrder(updatedOrder);
-      } else {
-        alert('Gagal menambahkan nomor resi');
-      }
-    } catch (error) {
-      console.error('Error adding tracking:', error);
-      alert('Terjadi kesalahan');
-    }
-  };
+const printPickList = (orders) => {
+  try {
+    const doc = new jsPDF();
 
-  const getStatusColor = (status) => {
-    const colors = {
-      pending: 'orange',
-      paid: 'blue',
-      processing: 'indigo',
-      shipping: 'purple',
-      completed: 'green',
-      cancelled: 'red',
-    };
-    return colors[status] || 'gray';
-  };
+    const pageWidth = doc.internal.pageSize.width;
 
-  const getStatusLabel = (status) => {
-    const labels = {
-      pending: 'Menunggu',
-      paid: 'Dibayar',
-      processing: 'Diproses',
-      shipping: 'Dikirim',
-      completed: 'Selesai',
-      cancelled: 'Dibatalkan',
-    };
-    return labels[status] || status;
-  };
+    let y = 20;
 
-  const getStatusBadgeClass = (status) => {
-    const statusColor = getStatusColor(status);
-    const colorClasses = {
-      gray: 'bg-gray-100 text-gray-700',
-      orange: 'bg-orange-100 text-orange-700',
-      blue: 'bg-blue-100 text-blue-700',
-      indigo: 'bg-indigo-100 text-indigo-700',
-      purple: 'bg-purple-100 text-purple-700',
-      green: 'bg-green-100 text-green-700',
-      red: 'bg-red-100 text-red-700',
-    };
-    return `px-3 py-1 rounded-full text-xs font-semibold ${colorClasses[statusColor]}`;
-  };
+    // HEADER
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(20);
+    doc.text("PICK LIST GUDANG", 14, y);
 
-  const getFilterButtonClass = (filterValue, filterColor) => {
-    if (selectedFilter === filterValue) {
-      const colorClasses = {
-        gray: 'bg-gray-600 text-white shadow-lg',
-        orange: 'bg-orange-600 text-white shadow-lg',
-        blue: 'bg-blue-600 text-white shadow-lg',
-        indigo: 'bg-indigo-600 text-white shadow-lg',
-        purple: 'bg-purple-600 text-white shadow-lg',
-        green: 'bg-green-600 text-white shadow-lg',
-        red: 'bg-red-600 text-white shadow-lg',
-      };
-      return `px-4 py-2 rounded-xl font-medium transition-all ${colorClasses[filterColor]}`;
-    }
-    return 'px-4 py-2 rounded-xl font-medium transition-all bg-gray-100 text-gray-700 hover:bg-gray-200';
-  };
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
 
-  const filteredOrders = orders.filter(order => {
-    const searchLower = searchTerm.toLowerCase();
-    return (
-      order.order_id?.toLowerCase().includes(searchLower) ||
-      order.name?.toLowerCase().includes(searchLower) ||
-      order.email?.toLowerCase().includes(searchLower) ||
-      order.phone?.toLowerCase().includes(searchLower)
-    );
-  });
+    y += 8;
 
-  // 🧾 1. PRINT INVOICE / NOTA PESANAN
-  const printInvoice = (order) => {
-    try {
-      const doc = new jsPDF();
-      
-      let items = [];
-      if (order.items) {
-        items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
+    doc.text(`Tanggal : ${new Date().toLocaleDateString("id-ID")}`, 14, y);
+    doc.text(`Total Order : ${orders.length}`, pageWidth - 60, y);
+
+    y += 10;
+
+    orders.forEach((order, index) => {
+
+      const items = parseItems(order.items);
+
+      // PAGE BREAK
+      if (y > 260) {
+        doc.addPage();
+        y = 20;
       }
 
-      // Header - Logo & Nama Toko
-      doc.setFillColor(0, 0, 0);
-      doc.rect(0, 0, 210, 40, 'F');
-      
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(24);
-      doc.setFont('helvetica', 'bold');
-      doc.text('BATIK SEKARNITI', 105, 18, { align: 'center' });
-      
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'normal');
-      doc.text('Jl. Contoh No. 123, Semarang | Telp: 0811-2233-4455', 105, 28, { align: 'center' });
-      doc.text('Email: info@batiksekarniti.com', 105, 34, { align: 'center' });
-
-      doc.setTextColor(0, 0, 0);
-
-      // Title INVOICE
-      let yPos = 50;
-      doc.setFontSize(18);
-      doc.setFont('helvetica', 'bold');
-      doc.text('INVOICE', 15, yPos);
-      
-      // Order Info Box
-      yPos += 2;
-      doc.setDrawColor(200, 200, 200);
+      // ORDER HEADER
+      doc.setDrawColor(0);
       doc.setLineWidth(0.5);
-      doc.rect(140, yPos - 5, 55, 20);
-      
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100, 100, 100);
-      doc.text('Order ID:', 145, yPos + 2);
-      doc.text('Tanggal:', 145, yPos + 8);
-      
-      doc.setTextColor(0, 0, 0);
-      doc.setFont('helvetica', 'bold');
-      doc.text(order.order_id || 'N/A', 145, yPos + 6);
-      doc.text(new Date(order.created_at).toLocaleDateString('id-ID'), 145, yPos + 12);
 
-      // Customer Info
-      yPos += 28;
-      doc.setFillColor(240, 240, 240);
-      doc.rect(15, yPos, 180, 35, 'F');
-      
-      yPos += 8;
+      doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text('INFORMASI PEMBELI', 20, yPos);
-      
-      yPos += 6;
+
+      doc.text(`${index + 1}. ORDER : ${order.order_id}`, 14, y);
+
+      doc.text(`Customer : ${order.name || "-"}`, pageWidth - 90, y);
+
+      y += 6;
+
+      // TABLE HEADER
       doc.setFontSize(10);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`Nama: ${order.name || '-'}`, 20, yPos);
-      
-      yPos += 5;
-      doc.text(`Telepon: ${order.phone || '-'}`, 20, yPos);
-      
-      yPos += 5;
-      doc.text(`Email: ${order.email || '-'}`, 20, yPos);
-      
-      yPos += 5;
-      doc.text(`Alamat: ${order.address || '-'}, ${order.city || '-'} ${order.postal_code || '-'}`, 20, yPos);
+      doc.setFont("helvetica", "bold");
 
-      // Items Table
-      yPos += 12;
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text('RINCIAN PESANAN', 15, yPos);
+      doc.rect(14, y, pageWidth - 28, 8);
 
-      yPos += 5;
-      // Table Header
-      doc.setFillColor(50, 50, 50);
-      doc.rect(15, yPos, 180, 8, 'F');
-      
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(9);
-      doc.text('No', 18, yPos + 5);
-      doc.text('Produk', 30, yPos + 5);
-      doc.text('Ukuran', 110, yPos + 5);
-      doc.text('Qty', 140, yPos + 5);
-      doc.text('Harga', 158, yPos + 5);
-      doc.text('Subtotal', 180, yPos + 5);
+      doc.text("✓", 16, y + 5);
+      doc.text("Produk", 26, y + 5);
+      doc.text("Size", pageWidth - 55, y + 5);
+      doc.text("Qty", pageWidth - 30, y + 5);
 
-      // Table Body
-      doc.setTextColor(0, 0, 0);
-      doc.setFont('helvetica', 'normal');
-      yPos += 8;
+      y += 8;
 
-      let subtotal = 0;
-      items.forEach((item, index) => {
-        const itemName = item.nama || item.name || 'Produk';
-        const itemSize = item.size || item.ukuran || '-';
-        const itemQty = item.quantity || item.jumlah || 1;
-        const itemPrice = item.harga || item.price || 0;
-        const itemSubtotal = itemPrice * itemQty;
-        subtotal += itemSubtotal;
+      doc.setFont("helvetica", "normal");
 
-        doc.setDrawColor(220, 220, 220);
-        doc.line(15, yPos, 195, yPos);
-        
-        yPos += 5;
-        doc.text(`${index + 1}`, 18, yPos);
-        const truncName = itemName.length > 30 ? itemName.substring(0, 30) + '...' : itemName;
-        doc.text(truncName, 30, yPos);
-        doc.text(itemSize, 110, yPos);
-        doc.text(`${itemQty}`, 142, yPos, { align: 'right' });
-        doc.text(`Rp ${formatPrice(itemPrice)}`, 170, yPos, { align: 'right' });
-        doc.text(`Rp ${formatPrice(itemSubtotal)}`, 193, yPos, { align: 'right' });
-        
-        yPos += 3;
-      });
+      items.forEach((item) => {
 
-      doc.line(15, yPos, 195, yPos);
+        const name = item.nama_produk_snapshot || item.nama || item.name || "Produk";
+        const size = item.ukuran_snapshot || item.size || item.ukuran || "-";
+        const qty = item.kuantitas || item.quantity || item.jumlah || 1;
 
-      // Total
-      yPos += 8;
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text('TOTAL PEMBAYARAN:', 130, yPos);
-      doc.setFontSize(14);
-      doc.text(`Rp ${formatPrice(order.total_price || subtotal)}`, 193, yPos, { align: 'right' });
+        const splitName = doc.splitTextToSize(name, 120);
 
-      // Payment Info
-      yPos += 10;
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`Metode Pembayaran: ${order.payment_method || 'Belum dipilih'}`, 15, yPos);
-      yPos += 5;
-      doc.text(`Metode Pengiriman: ${order.shipping_method || 'Belum dipilih'}`, 15, yPos);
-      
-      if (order.tracking_number) {
-        yPos += 5;
-        doc.setFont('helvetica', 'bold');
-        doc.text(`Nomor Resi: ${order.tracking_number}`, 15, yPos);
-      }
+        const rowHeight = splitName.length * 5 + 4;
 
-      // Status
-      yPos += 8;
-      const statusColor = getStatusColor(order.status);
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text('Status Pesanan: ', 15, yPos);
-      doc.text(getStatusLabel(order.status).toUpperCase(), 60, yPos);
+        doc.rect(14, y, pageWidth - 28, rowHeight);
 
-      // Footer
-      yPos = 270;
-      doc.setDrawColor(200, 200, 200);
-      doc.line(15, yPos, 195, yPos);
-      yPos += 5;
-      doc.setFontSize(8);
-      doc.setFont('helvetica', 'italic');
-      doc.setTextColor(100, 100, 100);
-      doc.text('Terima kasih atas kepercayaan Anda berbelanja di Batik Sekarniti', 105, yPos, { align: 'center' });
-      yPos += 4;
-      doc.text('Invoice ini dicetak otomatis oleh sistem', 105, yPos, { align: 'center' });
+        doc.text("[   ]", 16, y + 5);
 
-      const fileName = `Invoice_${order.order_id || 'order'}.pdf`;
-      doc.save(fileName);
-      
-      alert('Invoice berhasil diunduh!');
-    } catch (error) {
-      console.error('Error printing invoice:', error);
-      alert('Gagal membuat invoice: ' + error.message);
-    }
-  };
+        doc.text(splitName, 26, y + 5);
 
-  // 📦 2. PRINT LABEL PENGIRIMAN
-  const printShippingLabel = (order) => {
-    try {
-      const doc = new jsPDF();
-      
-      let items = [];
-      if (order.items) {
-        items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
-      }
+        doc.text(` ${size}`, pageWidth - 55, y + 5);
 
-      doc.setFillColor(0, 0, 0);
-      doc.rect(10, 10, 190, 30, 'F');
-      
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(20);
-      doc.setFont('helvetica', 'bold');
-      doc.text('LABEL PENGIRIMAN', 15, 25);
-      
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'normal');
-      doc.text('Batik Sekarniti', 15, 33);
-      
-      doc.setFontSize(8);
-      doc.text('Order ID:', 150, 25);
-      doc.setFontSize(12);
-      doc.setFont('helvetica', 'bold');
-      doc.text(order.order_id || 'N/A', 150, 33);
+        doc.text(`${qty}`, pageWidth - 30, y + 5);
 
-      doc.setTextColor(0, 0, 0);
+        y += rowHeight;
 
-      let yPos = 50;
-      doc.setDrawColor(200, 200, 200);
-      doc.setLineWidth(0.5);
-      doc.rect(10, yPos, 190, 80);
-      
-      doc.setFontSize(14);
-      doc.setFont('helvetica', 'bold');
-      doc.text('INFORMASI PENGIRIMAN', 15, yPos + 8);
-      
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'normal');
-      doc.text(order.shipping_method || 'Belum dipilih', 150, yPos + 8);
-
-      yPos += 15;
-      doc.setDrawColor(220, 220, 220);
-      doc.line(10, yPos, 200, yPos);
-
-      if (order.tracking_number) {
-        yPos += 10;
-        doc.setFillColor(240, 240, 240);
-        doc.rect(15, yPos, 180, 20, 'F');
-        
-        doc.setFontSize(8);
-        doc.setTextColor(100, 100, 100);
-        doc.text('NOMOR RESI', 20, yPos + 7);
-        
-        doc.setFontSize(18);
-        doc.setFont('helvetica', 'bold');
-        doc.setTextColor(0, 0, 0);
-        doc.text(order.tracking_number, 20, yPos + 17);
-        
-        yPos += 25;
-      } else {
-        yPos += 5;
-      }
-
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 100, 100);
-      doc.text('PENERIMA', 15, yPos);
-      
-      yPos += 7;
-      doc.setFontSize(14);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(0, 0, 0);
-      doc.text(order.name || '-', 15, yPos);
-      
-      yPos += 6;
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(100, 100, 100);
-      doc.text(order.phone || '-', 15, yPos);
-      
-      yPos += 10;
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(100, 100, 100);
-      doc.text('ALAMAT TUJUAN', 15, yPos);
-      
-      yPos += 7;
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(0, 0, 0);
-      const address = order.address || '-';
-      const addressLines = doc.splitTextToSize(address, 180);
-      doc.text(addressLines, 15, yPos);
-      
-      yPos += (addressLines.length * 5) + 5;
-      doc.setFontSize(11);
-      doc.setFont('helvetica', 'bold');
-      doc.text(`${order.city || '-'}, ${order.postal_code || '-'}`, 15, yPos);
-
-      yPos = 145;
-      doc.setFontSize(12);
-      doc.setFont('helvetica', 'bold');
-      doc.text('DAFTAR PRODUK', 10, yPos);
-      
-      yPos += 8;
-      doc.setDrawColor(200, 200, 200);
-      doc.rect(10, yPos, 190, 45);
-      
-      doc.setFillColor(240, 240, 240);
-      doc.rect(10, yPos, 190, 8, 'F');
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'bold');
-      doc.text('Nama Produk', 15, yPos + 5);
-      doc.text('Ukuran', 130, yPos + 5);
-      doc.text('Qty', 170, yPos + 5);
-      
-      yPos += 10;
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      
-      items.slice(0, 4).forEach((item) => {
-        const itemName = item.nama || item.name || 'Produk';
-        const itemSize = item.size || item.ukuran || '-';
-        const itemQty = item.quantity || item.jumlah || 1;
-        
-        const nameTruncated = itemName.length > 35 ? itemName.substring(0, 35) + '...' : itemName;
-        doc.text(nameTruncated, 15, yPos);
-        doc.text(itemSize, 130, yPos);
-        doc.text(`x${itemQty}`, 170, yPos);
-        
-        yPos += 6;
-      });
-
-      if (items.length > 4) {
-        doc.setTextColor(100, 100, 100);
-        doc.text(`+ ${items.length - 4} produk lainnya`, 15, yPos);
-        doc.setTextColor(0, 0, 0);
-      }
-
-      yPos = 205;
-      doc.setFillColor(245, 245, 245);
-      doc.rect(10, yPos, 190, 30, 'F');
-      
-      doc.setFontSize(9);
-      doc.setFont('helvetica', 'bold');
-      doc.text('CATATAN PENTING', 15, yPos + 7);
-      
-      doc.setFontSize(7);
-      doc.setFont('helvetica', 'normal');
-      doc.text('• Harap periksa kesesuaian alamat dan nomor telepon penerima', 15, yPos + 13);
-      doc.text('• Pastikan paket dikemas dengan baik dan aman', 15, yPos + 18);
-      doc.text('• Simpan bukti pengiriman untuk keperluan tracking', 15, yPos + 23);
-
-      const fileName = `Label_${order.order_id || 'order'}.pdf`;
-      doc.save(fileName);
-      
-      alert('Label pengiriman berhasil diunduh!');
-    } catch (error) {
-      console.error('Error printing label:', error);
-      alert('Gagal membuat label pengiriman: ' + error.message);
-    }
-  };
-
-  // 📋 3. PRINT PICK LIST (untuk gudang)
-  const printPickList = (orders) => {
-    try {
-      const doc = new jsPDF();
-
-      // Header
-      doc.setFillColor(0, 0, 0);
-      doc.rect(0, 0, 210, 35, 'F');
-      
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(20);
-      doc.setFont('helvetica', 'bold');
-      doc.text('PICK LIST GUDANG', 15, 18);
-      
-      doc.setFontSize(10);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`Tanggal: ${new Date().toLocaleDateString('id-ID')}`, 15, 28);
-      doc.text(`Total Pesanan: ${orders.length}`, 150, 28);
-
-      doc.setTextColor(0, 0, 0);
-
-      let yPos = 45;
-      
-      orders.forEach((order, orderIndex) => {
-        let items = [];
-        if (order.items) {
-          items = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
-        }
-
-        // Check if need new page
-        if (yPos > 250) {
+        // PAGE BREAK IF NEEDED
+        if (y > 260) {
           doc.addPage();
-          yPos = 20;
+          y = 20;
         }
-
-        // Order Box
-        doc.setDrawColor(100, 100, 100);
-        doc.setLineWidth(1);
-        doc.rect(15, yPos, 180, 10 + (items.length * 7));
-
-        // Order Header
-        doc.setFillColor(230, 230, 230);
-        doc.rect(15, yPos, 180, 10, 'F');
-        
-        doc.setFontSize(11);
-        doc.setFont('helvetica', 'bold');
-        doc.text(`${orderIndex + 1}. ${order.order_id}`, 20, yPos + 7);
-        doc.text(order.name || 'N/A', 120, yPos + 7);
-
-        yPos += 12;
-
-        // Items
-        doc.setFontSize(9);
-        doc.setFont('helvetica', 'normal');
-        items.forEach((item, itemIndex) => {
-          const itemName = item.nama || item.name || 'Produk';
-          const itemSize = item.size || item.ukuran || '-';
-          const itemQty = item.quantity || item.jumlah || 1;
-
-          doc.text(`□`, 20, yPos);
-          doc.text(`${itemName}`, 28, yPos);
-          doc.text(`Size: ${itemSize}`, 120, yPos);
-          doc.text(`Qty: ${itemQty}`, 165, yPos);
-
-          yPos += 6;
-        });
-
-        yPos += 8;
       });
 
-      const fileName = `PickList_${new Date().toISOString().split('T')[0]}.pdf`;
-      doc.save(fileName);
-      
-      alert('Pick List berhasil diunduh!');
-    } catch (error) {
-      console.error('Error printing pick list:', error);
-      alert('Gagal membuat pick list: ' + error.message);
+      y += 6;
+
+      // ORDER SEPARATOR
+      doc.setDrawColor(150);
+      doc.line(14, y, pageWidth - 14, y);
+
+      y += 10;
+
+    });
+
+    // FOOTER
+    y += 10;
+
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "bold");
+
+    doc.text("Picker :", 14, y);
+    doc.line(30, y, 80, y);
+
+    doc.text("Checked :", 100, y);
+    doc.line(125, y, 175, y);
+
+    doc.save(`PickList_${new Date().toISOString().split("T")[0]}.pdf`);
+
+  } catch (error) {
+    toast.error("Gagal","Gagal membuat pick list: " + error.message);
+  }
+};
+
+// ─── Quick action handlers on the LIST card ───────────────────────────────────
+
+const quickUpdateStatus = async (orderId, newStatus, onDone, onError) => {
+  try {
+    const response = await api.put(`/admin/orders/${orderId}/status`, { status: newStatus });
+    onDone('Status transaksi berhasil diperbarui');
+  } catch (e) {
+    onError(e.response?.data?.error || e.message);
+  }
+};
+
+// ─── Toast component removed, using global ToastContext ──────────────────────
+
+// ─── Inline Tracking Input Dialog (for list-card quick-action only) ───────────
+
+const QuickTrackingDialog = ({ orderId, currentTracking, currentMethod, onClose, onSaved }) => {
+  const { toast } = useToast();
+  const [value, setValue] = useState(currentTracking ?? '');
+  const [method, setMethod] = useState(currentMethod ?? '');
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    if (!value.trim()) { toast.warning('Input Kosong','Nomor resi tidak boleh kosong'); return; }
+    if (!method.trim()) { toast.warning('Input Kosong','Ekspedisi tidak boleh kosong'); return; }
+    setSaving(true);
+    try {
+      await api.put(`/admin/orders/${orderId}/tracking`, {
+        trackingNumber: value.trim(),
+        shippingMethod: method.trim(),
+        status: 'shipping'
+      });
+      onSaved('Resi dan ekspedisi berhasil ditambahkan');
+    } catch (e) {
+      onSaved(e.message, false);
+    } finally {
+      setSaving(false);
+      onClose();
     }
   };
 
-  const OrderDetailModal = () => {
-    if (!selectedOrder) return null;
+  return (
+    <div className="fixed inset-0 bg-[#C62828]/50 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl">
+        <h2 className="text-lg font-bold text-gray-900 mb-4">Input Resi Pengiriman</h2>
 
-    let items = [];
-    try {
-      if (selectedOrder.items) {
-        if (typeof selectedOrder.items === 'string') {
-          items = JSON.parse(selectedOrder.items);
-        } else if (Array.isArray(selectedOrder.items)) {
-          items = selectedOrder.items;
-        }
-      }
-    } catch (e) {
-      console.error('Error parsing items:', e);
-      items = [];
-    }
-
-    const currentStatus = selectedOrder.status?.toLowerCase();
-    const isPending = currentStatus === 'pending';
-    const isPaid = currentStatus === 'paid';
-    const isProcessing = currentStatus === 'processing';
-    const isShipping = currentStatus === 'shipping';
-
-    return (
-      <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-        <div className="bg-white rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-          {/* Header */}
-          <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between z-10">
-            <h2 className="text-xl font-bold text-gray-900">Detail Pesanan</h2>
-            <button
-              onClick={() => setShowDetailModal(false)}
-              className="p-2 hover:bg-gray-100 rounded-full transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
+        <div className="space-y-3 mb-6">
+          <div>
+            <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1.5">Ekspedisi (Kurir)</label>
+            <input
+              type="text" value={method}
+              onChange={(e) => setMethod(e.target.value)}
+              placeholder="Contoh: JNE, J&T, SiCepat" className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:border-gray-900 focus:outline-none transition-colors text-sm" autoFocus
+            />
           </div>
-
-          <div className="p-6 space-y-6">
-            {/* Order Info */}
-            <div className="bg-blue-50 p-4 rounded-xl border border-blue-200">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <p className="text-xs text-gray-500 mb-1">Order ID</p>
-                  <p className="font-bold text-gray-900">{selectedOrder.order_id || 'N/A'}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-500 mb-1">Status</p>
-                  <span className={getStatusBadgeClass(selectedOrder.status)}>
-                    {getStatusLabel(selectedOrder.status)}
-                  </span>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-500 mb-1">Tanggal Pemesanan</p>
-                  <p className="text-sm text-gray-900">{formatDate(selectedOrder.created_at)}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-gray-500 mb-1">Total Pembayaran</p>
-                  <p className="text-lg font-bold text-blue-600">
-                    Rp {formatPrice(selectedOrder.total_price || 0)}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Print Options - NEW */}
-            <div className="bg-gradient-to-r from-purple-50 to-blue-50 p-4 rounded-xl border border-purple-200">
-              <h3 className="font-bold text-gray-900 mb-3 flex items-center gap-2">
-                <Printer className="w-5 h-5 text-purple-600" />
-                Opsi Cetak Dokumen
-              </h3>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  onClick={() => printInvoice(selectedOrder)}
-                  className="flex items-center justify-center gap-2 px-4 py-3 bg-white border-2 border-purple-300 text-purple-700 rounded-lg hover:bg-purple-50 transition-colors font-medium"
-                >
-                  <FileText className="w-4 h-4" />
-                  <span>Invoice/Nota</span>
-                </button>
-                <button
-                  onClick={() => printShippingLabel(selectedOrder)}
-                  className="flex items-center justify-center gap-2 px-4 py-3 bg-white border-2 border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 transition-colors font-medium"
-                >
-                  <Package className="w-4 h-4" />
-                  <span>Label Kirim</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Customer Info */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <h3 className="font-bold text-gray-900 mb-3 flex items-center gap-2">
-                <User className="w-5 h-5 text-blue-600" />
-                Informasi Pelanggan
-              </h3>
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <User className="w-4 h-4 text-gray-400" />
-                  <span className="text-sm text-gray-900">{selectedOrder.name || '-'}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Phone className="w-4 h-4 text-gray-400" />
-                  <span className="text-sm text-gray-900">{selectedOrder.phone || '-'}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-gray-400" />
-                  <span className="text-sm text-gray-900">{selectedOrder.email || '-'}</span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <MapPin className="w-4 h-4 text-gray-400 mt-1" />
-                  <span className="text-sm text-gray-900">
-                    {selectedOrder.address || '-'}, {selectedOrder.city || '-'}, {selectedOrder.postal_code || '-'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Items */}
-            <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <h3 className="font-bold text-gray-900 mb-3 flex items-center gap-2">
-                <Package className="w-5 h-5 text-blue-600" />
-                Produk Dipesan ({items.length} item)
-              </h3>
-              {items.length > 0 ? (
-                <div className="space-y-3">
-                  {items.map((item, index) => {
-                    const itemName = item.nama || item.name || 'Produk tidak diketahui';
-                    const itemSize = item.size || item.ukuran || '-';
-                    const itemQty = item.quantity || item.jumlah || 1;
-                    const itemPrice = item.harga || item.price || 0;
-                    const itemPhoto = item.foto || item.image || item.photo || '';
-
-                    return (
-                      <div key={index} className="flex gap-3 p-3 bg-gray-50 rounded-lg">
-                        <div className="w-16 h-16 bg-gray-200 rounded-lg flex items-center justify-center overflow-hidden flex-shrink-0">
-                          {itemPhoto ? (
-                            <img 
-                              src={itemPhoto} 
-                              alt={itemName} 
-                              className="w-full h-full object-cover"
-                              onError={(e) => {
-                                e.target.style.display = 'none';
-                                e.target.parentElement.innerHTML = '<svg class="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>';
-                              }}
-                            />
-                          ) : (
-                            <Package className="w-8 h-8 text-gray-400" />
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-semibold text-gray-900 truncate">{itemName}</p>
-                          <p className="text-xs text-gray-500 mt-1">
-                            Ukuran: {itemSize} | Qty: {itemQty}
-                          </p>
-                          <p className="text-sm font-bold text-blue-600 mt-1">
-                            Rp {formatPrice(itemPrice * itemQty)}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="text-center py-8">
-                  <Package className="w-12 h-12 text-gray-300 mx-auto mb-2" />
-                  <p className="text-gray-500 text-sm">Tidak ada data produk</p>
-                </div>
-              )}
-            </div>
-
-            {/* Payment & Shipping */}
-            <div className="grid grid-cols-2 gap-4">
-              <div className="bg-white border border-gray-200 rounded-xl p-4">
-                <h3 className="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                  <CreditCard className="w-5 h-5 text-blue-600" />
-                  Pembayaran
-                </h3>
-                <p className="text-sm text-gray-600">{selectedOrder.payment_method || 'Belum dipilih'}</p>
-              </div>
-              <div className="bg-white border border-gray-200 rounded-xl p-4">
-                <h3 className="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                  <Truck className="w-5 h-5 text-blue-600" />
-                  Pengiriman
-                </h3>
-                <p className="text-sm text-gray-600">{selectedOrder.shipping_method || 'Belum dipilih'}</p>
-              </div>
-            </div>
-
-            {/* Tracking Number */}
-            {selectedOrder.tracking_number && (
-              <div className="bg-green-50 border border-green-200 rounded-xl p-4">
-                <div className="flex items-center justify-between">
-                  <div className="flex-1">
-                    <h3 className="font-bold text-green-900 mb-2 flex items-center gap-2">
-                      <Truck className="w-5 h-5 text-green-600" />
-                      Nomor Resi
-                    </h3>
-                    <p className="text-lg font-mono font-bold text-green-700">
-                      {selectedOrder.tracking_number}
-                    </p>
-                  </div>
-                  {isShipping && (
-                    <button
-                      onClick={() => {
-                        setTrackingNumber(selectedOrder.tracking_number);
-                        setShowTrackingModal(true);
-                      }}
-                      className="flex items-center gap-2 px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors text-sm"
-                    >
-                      <Edit className="w-4 h-4" />
-                      Edit
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Notes */}
-            {selectedOrder.notes && (
-              <div className="bg-white border border-gray-200 rounded-xl p-4">
-                <h3 className="font-bold text-gray-900 mb-2 flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-blue-600" />
-                  Catatan
-                </h3>
-                <p className="text-sm text-gray-600">{selectedOrder.notes}</p>
-              </div>
-            )}
-
-            {/* Actions */}
-            <div className="space-y-3">
-              {(isPending || isPaid) && (
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => updateOrderStatus(selectedOrder.id, 'processing')}
-                    className="flex-1 bg-green-600 text-white px-4 py-3 rounded-xl font-medium hover:bg-green-700 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <CheckCircle className="w-5 h-5" />
-                    Konfirmasi Pesanan
-                  </button>
-                  <button
-                    onClick={() => updateOrderStatus(selectedOrder.id, 'cancelled')}
-                    className="flex-1 bg-red-600 text-white px-4 py-3 rounded-xl font-medium hover:bg-red-700 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <XCircle className="w-5 h-5" />
-                    Tolak Pesanan
-                  </button>
-                </div>
-              )}
-
-              {isProcessing && (
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => {
-                      setTrackingNumber(selectedOrder.tracking_number || '');
-                      setShowTrackingModal(true);
-                    }}
-                    className="flex-1 bg-black text-white px-4 py-3 rounded-xl font-medium hover:bg-gray-800 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Truck className="w-5 h-5" />
-                    {selectedOrder.tracking_number ? 'Update Resi Pengiriman' : 'Input Resi Pengiriman'}
-                  </button>
-                  <button
-                    onClick={() => printShippingLabel(selectedOrder)}
-                    className="px-6 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Printer className="w-5 h-5" />
-                    Print
-                  </button>
-                </div>
-              )}
-
-              {isShipping && (
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => {
-                      setTrackingNumber(selectedOrder.tracking_number || '');
-                      setShowTrackingModal(true);
-                    }}
-                    className="flex-1 bg-black text-white px-4 py-3 rounded-xl font-medium hover:bg-gray-800 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Edit className="w-5 h-5" />
-                    Update Resi
-                  </button>
-                  <button
-                    onClick={() => printShippingLabel(selectedOrder)}
-                    className="px-6 py-3 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors flex items-center justify-center gap-2"
-                  >
-                    <Printer className="w-5 h-5" />
-                    Print
-                  </button>
-                </div>
-              )}
-            </div>
+          <div>
+            <label className="block text-xs font-bold text-gray-500 uppercase tracking-widest mb-1.5">Nomor Resi</label>
+            <input
+              type="text" value={value}
+              onChange={(e) => setValue(e.target.value)}
+              placeholder="Masukkan nomor resi pengiriman" className="w-full px-4 py-3 border-2 border-gray-200 rounded-xl focus:border-gray-900 focus:outline-none transition-colors text-sm" />
           </div>
         </div>
-      </div>
-    );
-  };
 
-  const TrackingModal = () => (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl max-w-md w-full p-6">
-        <h2 className="text-xl font-bold text-gray-900 mb-4">Input Nomor Resi</h2>
-        <input
-          type="text"
-          value={trackingNumber}
-          onChange={(e) => setTrackingNumber(e.target.value)}
-          placeholder="Masukkan nomor resi pengiriman"
-          className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent mb-4"
-        />
         <div className="flex gap-3">
-          <button
-            onClick={() => {
-              setShowTrackingModal(false);
-              setTrackingNumber('');
-            }}
-            className="flex-1 px-4 py-2 border-2 border-gray-300 text-gray-700 rounded-xl font-medium hover:bg-gray-50 transition-colors"
-          >
+          <button onClick={onClose}
+            className="flex-1 px-4 py-2.5 border-2 border-gray-200 text-gray-700 rounded-xl font-semibold text-sm hover:bg-gray-50 transition-colors">
             Batal
           </button>
-          <button
-            onClick={addTrackingNumber}
-            className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-xl font-medium hover:bg-blue-700 transition-colors"
-          >
-            Simpan
+          <button onClick={handleSave} disabled={saving}
+            className="flex-1 px-4 py-2.5 bg-gray-900 text-white rounded-xl font-semibold text-sm hover:bg-[#C62828] transition-colors disabled:opacity-60">
+            {saving ? 'Menyimpan…' : 'Simpan'}
           </button>
         </div>
       </div>
     </div>
   );
+};
+
+// ─── Order Card ───────────────────────────────────────────────────────────────
+// Mirrors _buildTransactionCard() in transaksi.dart
+// Shows: order ID, date, status badge, customer info, product preview,
+//        total, tracking (if any), and inline action buttons per status
+
+const OrderCard = ({ order, onOpenDetail, onRefresh, onToast }) => {
+  const [showTrackingDialog, setShowTrackingDialog] = useState(false);
+
+  const items = parseItems(order.items);
+  const status = order.status?.toLowerCase() ?? 'pending';
+  const trackingNumber = order.tracking_number ?? order.trackingNumber ?? null;
+  const shippingMethod = order.shipping_method ?? order.shippingMethod ?? null;
+  const totalAmount = order.total_price ?? order.totalAmount ?? 0;
+  const totalItems = order.total_items ?? order.totalItems ?? items.length;
+  const customerInfo = {
+    name: order.penerima_snapshot ?? order.name ?? '',
+    phone: order.telepon_snapshot ?? order.phone ?? '',
+    email: order.email ?? '',
+  };
+  const firstItem = items[0] ?? null;
+  const orderId = order.id?.toString() ?? '';
+
+  const handleConfirm = async (e) => {
+    e.stopPropagation();
+    await quickUpdateStatus(orderId, 'diproses',
+      (msg) => { onToast(msg, true); onRefresh(); },
+      (msg) => onToast(msg, false),
+    );
+  };
+
+  const handleReject = async (e) => {
+    e.stopPropagation();
+    await quickUpdateStatus(orderId, 'dibatalkan',
+      (msg) => { onToast(msg, true); onRefresh(); },
+      (msg) => onToast(msg, false),
+    );
+  };
+
+  const handleTrackingClick = (e) => {
+    e.stopPropagation();
+    setShowTrackingDialog(true);
+  };
+
+  return (
+    <>
+      <div
+        onClick={() => onOpenDetail(order)}
+        className="bg-white/70 backdrop-blur-xl border border-white/50 shadow-[0_8px_32px_rgba(0,0,0,0.08)] rounded-3xl hover:shadow-[0_12px_40px_rgba(0,0,0,0.12)] transition-all cursor-pointer overflow-hidden p-1">
+        <div className="bg-white/40 rounded-2xl h-full pb-1">
+          {/* ── Top Row: Order ID + Date + Status badge ── */}
+          <div className="px-5 pt-5 pb-2 flex items-start justify-between">
+            <div>
+              <p className="text-sm font-bold text-gray-900">{order.order_id ?? 'N/A'}</p>
+              <p className="text-xs text-gray-400 mt-0.5">{formatDate(order.created_at ?? order.createdAt)}</p>
+            </div>
+            <StatusBadge status={status} />
+          </div>
+
+          {/* ── Customer Info ── */}
+          {customerInfo.name && (
+            <div className="mx-5 mt-3 p-3 bg-white/50 rounded-xl border border-white/60 shadow-sm flex items-center gap-3">
+              <div className="w-10 h-10 bg-gray-900 rounded-full flex items-center justify-center flex-shrink-0 shadow-md">
+                <span className="text-white text-sm font-bold">
+                  {customerInfo.name.substring(0, 1).toUpperCase()}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-gray-900 truncate">{customerInfo.name}</p>
+                {customerInfo.phone && (
+                  <p className="text-xs text-gray-400">{customerInfo.phone}</p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── Product Preview ── */}
+          {firstItem && (
+            <div className="mx-5 mt-3 flex items-center gap-4">
+              <div className="w-14 h-14 bg-white/60 rounded-xl flex items-center justify-center flex-shrink-0 overflow-hidden border border-white shadow-sm">
+                {(firstItem.foto_utama || firstItem.foto || firstItem.image) ? (
+                  <img
+                    src={getImageUrl(firstItem.foto_utama || firstItem.foto || firstItem.image)}
+
+                    alt={firstItem.nama_produk_snapshot || firstItem.nama || firstItem.name || 'Produk'}
+                    className="w-full h-full object-cover" onError={(e) => { e.target.style.display = 'none'; }}
+                  />
+                ) : (
+                  <Package className="w-5 h-5 text-gray-400" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-gray-900 truncate">
+                  {firstItem.nama_produk_snapshot || firstItem.nama || firstItem.name || 'Produk'}
+                </p>
+                <p className="text-xs text-gray-400">
+                  {totalItems} item{totalItems > 1 ? 's' : ''}
+                  {firstItem && ` | ${firstItem.ukuran_snapshot || firstItem.size || firstItem.ukuran || '-'}`}
+                  {items.length > 1 ? ` dan ${items.length - 1} lainnya` : ''}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* ── Total & Tracking ── */}
+          <div className="px-5 mt-4 pt-4 border-t border-white/50 flex items-center justify-between">
+            <span className="text-xs font-bold uppercase tracking-widest text-gray-500">Total Pembayaran</span>
+            <span className="text-lg font-black text-gray-900">
+              Rp {formatPrice(totalAmount)}
+            </span>
+          </div>
+
+          {trackingNumber && (
+            <div className="px-5 mt-2 flex items-center justify-between gap-2 bg-green-50/50 p-2 mx-5 rounded-lg border border-green-100">
+              <div className="flex items-center gap-2">
+                <Truck className="w-4 h-4 text-green-600" />
+                <span className="text-xs text-green-700 font-bold uppercase tracking-wide">Resi: {trackingNumber}</span>
+              </div>
+              {shippingMethod && (
+                <span className="text-xs text-green-600/80 font-bold uppercase tracking-wide bg-green-100/50 px-2 py-0.5 rounded-md">
+                  {shippingMethod}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* ── Inline Action Buttons ─────────────────────────────────────────
+            Mirrors transaksi.dart _buildTransactionCard action buttons section:
+            tertunda | dibayar  → Konfirmasi + Tolak
+            diproses            → Input Resi
+            shipping, completed, cancelled → no inline buttons (open detail instead)
+        ── */}
+          {(status === 'tertunda' || status === 'dibayar' || status === 'diproses') && (
+            <div className="px-5 pt-4 pb-3 mt-2">
+              <div className="flex gap-3">
+                {(status === 'tertunda' || status === 'dibayar') && (
+                  <>
+                    <button
+                      onClick={handleConfirm}
+                      className="flex-1 flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-green-500 to-green-600 text-white rounded-xl text-xs font-bold uppercase tracking-widest hover:shadow-[0_4px_12px_rgba(34,197,94,0.4)] transition-all active:scale-95 border border-green-400">
+                      <CheckCircle className="w-4 h-4" /> Konfirmasi
+                    </button>
+                    <button
+                      onClick={handleReject}
+                      className="flex-1 flex items-center justify-center gap-2 py-3 bg-white text-red-600 border border-red-200 shadow-sm rounded-xl text-xs font-bold uppercase tracking-widest hover:bg-red-50 hover:border-red-300 transition-all active:scale-95">
+                      <XCircle className="w-4 h-4" /> Tolak
+                    </button>
+                  </>
+                )}
+                {status === 'diproses' && (
+                  <button
+                    onClick={handleTrackingClick}
+                    className="flex-1 flex items-center justify-center gap-2 py-3 bg-gradient-to-r from-gray-900 to-black text-white rounded-xl text-xs font-bold uppercase tracking-widest hover:shadow-[0_4px_12px_rgba(0,0,0,0.3)] hover:from-[#C62828] hover:to-red-900 border border-gray-700 transition-all active:scale-95">
+                    <Truck className="w-4 h-4" /> Input Resi
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* bottom padding when no buttons */}
+          {!['tertunda', 'dibayar', 'diproses'].includes(status) && (
+            <div className="pb-5" />
+          )}
+        </div>
+      </div>
+
+      {/* Quick tracking dialog */}
+      {showTrackingDialog && (
+        <QuickTrackingDialog
+          orderId={orderId}
+          currentTracking={trackingNumber}
+          currentMethod={shippingMethod}
+          onClose={() => setShowTrackingDialog(false)}
+          onSaved={(msg, success = true) => { onToast(msg, success); onRefresh(); }}
+        />
+      )}
+    </>
+  );
+};
+
+// ─── Main Component ───────────────────────────────────────────────────────────
+
+const OrdersManagement = () => {
+  const [orders, setOrders] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [selectedFilter, setSelectedFilter] = useState('all');
+  const [selectedOrderId, setSelectedOrderId] = useState(null); // raw DB id string
+  const { toast } = useToast();
+
+  // ── Toast wrapper ────────────────────────────────────────────────────────
+  const showToast = useCallback((message, success = false) => {
+    if (success) toast.success('Berhasil', message);
+    else toast.error('Gagal', message);
+  }, [toast]);
+
+  // ── Fetch all orders ─────────────────────────────────────────────
+  // Mirrors _loadAllTransactions() in transaksi.dart:
+  //   • Checks 401 →'Unauthorized - Token tidak valid'//   • Checks 403 →'Forbidden - Anda bukan admin'//   • Checks !200 →'Server error: {code}'//   • On catch   → sets _errorMessage
+
+  const fetchOrders = useCallback(async () => {
+    setIsLoading(true);
+    setErrorMessage(null);
+    try {
+      const response = await api.get('/admin/orders');
+      setOrders(response.data.data || response.data.orders || []);
+    } catch (e) {
+      setErrorMessage(`Gagal memuat data: ${e.message}`);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchOrders(); }, [fetchOrders]);
+
+  // ── Client-side filter ───────────────────────────────────────────
+  // Mirrors _filterTransactions() in transaksi.dart (client-side filter by status + search)
+
+  const filteredOrders = (Array.isArray(orders) ? orders : []).filter((order) => {
+    const matchesFilter = selectedFilter === 'all' || order.status === selectedFilter;
+    if (!matchesFilter) return false;
+    if (!searchTerm.trim()) return true;
+    const q = searchTerm.toLowerCase();
+    return (
+      order.order_id?.toLowerCase().includes(q) ||
+      order.name?.toLowerCase().includes(q) ||
+      order.email?.toLowerCase().includes(q) ||
+      order.phone?.toLowerCase().includes(q)
+    );
+  });
+
+  // ── Detail view ───────────────────────────────────────────────────
+
+  const openDetail = (order) => setSelectedOrderId(order.id?.toString() ?? null);
+  const closeDetail = () => { setSelectedOrderId(null); fetchOrders(); };
+
+  // ── Filter button class ───────────────────────────────────────────
+
+  const filterBtnClass = (value) => {
+    const m = getStatusMeta(value);
+    return selectedFilter === value
+      ? `px-5 py-2.5 rounded-xl text-xs uppercase tracking-widest font-black transition-all shadow-[0_4px_12px_rgba(0,0,0,0.1)] hover:-translate-y-0.5 ${m.filterActive}` : 'px-5 py-2.5 rounded-xl text-xs uppercase tracking-widest font-black transition-all bg-white/50 border border-gray-200 text-gray-500 hover:bg-white hover:text-gray-900 hover:shadow-sm hover:-translate-y-0.5';
+  };
+
+  // ── Detail view render ────────────────────────────────────────────
+
+  if (selectedOrderId) {
+    return (
+      <div className="space-y-6">
+        <OrderDetail
+          transactionId={selectedOrderId}
+          onBack={closeDetail}
+        />
+      </div>
+    );
+  }
+
+  // ── List view render ──────────────────────────────────────────────
 
   return (
     <div className="space-y-6">
+
+      {/* Global Toast Context active */}
+
       {/* Header */}
-      <div>
-        <h2 className="text-2xl font-bold text-gray-900">Manajemen Pesanan</h2>
-        <p className="text-gray-500 mt-1">Kelola semua pesanan pelanggan</p>
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6 bg-white/70 backdrop-blur-xl border border-white/50 shadow-[0_4px_24px_rgba(0,0,0,0.04)] rounded-3xl p-4 sm:p-6 md:p-8">
+        <div className="space-y-1">
+          <h2 className="text-xl md:text-2xl font-black text-gray-900 uppercase tracking-wide">Manajemen Pesanan</h2>
+          <p className="text-gray-500 font-medium text-xs md:text-sm">Kelola semua pesanan pelanggan dengan efisien</p>
+        </div>
+        <button
+          onClick={fetchOrders}
+          className="w-full sm:w-auto flex items-center justify-center gap-2 p-4 md:p-3 bg-white border border-gray-200 text-gray-600 rounded-2xl hover:border-gray-900 hover:text-gray-900 hover:shadow-md transition-all active:scale-95" title="Refresh">
+          <RefreshCw className="w-5 h-5" />
+          <span className="sm:hidden font-black text-[10px] uppercase tracking-widest text-gray-900">Refresh Data</span>
+        </button>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
-        <div className="flex items-center justify-between mb-4">
+      {/* ── Filter section ── */}
+      <div className="bg-white/70 backdrop-blur-xl border border-white/50 shadow-[0_8px_32px_rgba(0,0,0,0.06)] rounded-3xl p-4 sm:p-6 md:p-8">
+        <div className="flex flex-col md:flex-row items-start md:items-center justify-between mb-8 gap-6">
           <div className="flex items-center gap-3">
-            <Filter className="w-5 h-5 text-gray-400" />
-            <span className="font-medium text-gray-700">Filter Status</span>
+            <div className="w-10 h-10 bg-gradient-to-br from-indigo-50 to-white shadow-sm border border-indigo-100 rounded-xl flex items-center justify-center">
+              <Filter className="w-5 h-5 text-indigo-600" />
+            </div>
+            <span className="font-bold text-gray-900 uppercase tracking-wide text-sm">Kelola Transaksi</span>
           </div>
-          
-          {/* Button Cetak Pick List & Rekap */}
-          <div className="flex gap-2">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+            <span className="text-center text-[10px] text-gray-500 bg-white border border-gray-200 shadow-sm px-4 py-2.5 rounded-full font-black tracking-widest uppercase">
+              {filteredOrders.length} records found
+            </span>
+            {/* Pick List */}
             <button
               onClick={() => printPickList(filteredOrders)}
               disabled={filteredOrders.length === 0}
-              className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-xl font-medium hover:bg-purple-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-              title="Cetak daftar pick untuk gudang"
-            >
-              <FileText className="w-4 h-4" />
-              <span>Pick List</span>
+              className="flex items-center justify-center gap-2 px-6 py-3 bg-gradient-to-r from-purple-600 to-indigo-600 text-white rounded-xl font-black text-[10px] uppercase tracking-widest hover:shadow-[0_4px_12px_rgba(147,51,234,0.3)] transition-all disabled:opacity-50 disabled:cursor-not-allowed hover:-translate-y-0.5" title="Cetak daftar pick untuk gudang">
+              <FileText className="w-4 h-4" /> Pick List
             </button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {statusFilters.map(filter => (
+
+        {/* Filter chips — mirrors horizontal ListView of status filters */}
+        <div className="flex overflow-x-auto gap-2 pb-2 scrollbar-none snap-x snap-mandatory no-scrollbar">
+          {STATUS_FILTERS.map((f) => (
             <button
-              key={filter.value}
-              onClick={() => setSelectedFilter(filter.value)}
-              className={getFilterButtonClass(filter.value, filter.color)}
+              key={f.value}
+              onClick={() => setSelectedFilter(f.value)}
+              className={filterBtnClass(f.value)}
             >
-              {filter.label}
+              {f.label}
             </button>
           ))}
         </div>
       </div>
 
       {/* Search */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-200 p-4">
+      <div className="bg-white/70 backdrop-blur-xl border border-white/50 shadow-[0_8px_32px_rgba(0,0,0,0.06)] rounded-3xl p-6">
         <div className="relative">
-          <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 text-gray-400 w-5 h-5" />
+          <Search className="absolute left-5 top-1/2 -translate-y-1/2 text-gray-400 w-5 h-5 pointer-events-none" />
           <input
-            type="text"
-            placeholder="Cari berdasarkan Order ID, nama, email, atau telepon..."
-            value={searchTerm}
+            type="text" placeholder="Cari Order ID, nama, email, atau telepon..." value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-12 pr-4 py-3 border-2 border-gray-200 rounded-xl focus:border-blue-500 focus:outline-none transition-colors"
-          />
+            className="w-full pl-14 pr-5 py-4 bg-white/50 border-2 border-white/80 shadow-sm rounded-2xl focus:border-indigo-400 focus:bg-white focus:outline-none transition-all text-sm font-medium placeholder-gray-400" />
         </div>
       </div>
 
-      {/* Orders List */}
-      {loading ? (
-        <div className="flex items-center justify-center h-64">
-          <div className="w-16 h-16 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-        </div>
-      ) : filteredOrders.length === 0 ? (
-        <div className="text-center py-16 bg-white rounded-2xl shadow-sm">
-          <Package className="w-20 h-20 text-gray-300 mx-auto mb-4" />
-          <h3 className="text-xl font-bold text-gray-900 mb-2">Tidak Ada Pesanan</h3>
-          <p className="text-gray-500">
-            {searchTerm ? 'Tidak ditemukan pesanan yang sesuai' : 'Belum ada pesanan masuk'}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredOrders.map(order => {
-            let items = [];
-            if (order.items) {
-              items = typeof order.items === 'string' 
-                ? JSON.parse(order.items) 
-                : order.items;
-            }
+      {/* ── Orders list — mirrors ListView.builder in transaksi.dart ── */}
 
-            return (
-              <div
-                key={order.id}
-                className="bg-white rounded-2xl shadow-sm border border-gray-200 p-6 hover:shadow-lg transition-all cursor-pointer"
-                onClick={() => {
-                  setSelectedOrder(order);
-                  setShowDetailModal(true);
-                }}
-              >
-                <div className="flex items-start justify-between mb-4">
-                  <div>
-                    <h3 className="font-bold text-lg text-gray-900">{order.order_id}</h3>
-                    <p className="text-sm text-gray-500 mt-1">
-                      {new Date(order.created_at).toLocaleDateString('id-ID', {
-                        day: 'numeric',
-                        month: 'long',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit'
-                      })}
-                    </p>
-                  </div>
-                  <span className={getStatusBadgeClass(order.status)}>
-                    {getStatusLabel(order.status)}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-4 mb-4">
-                  <div>
-                    <p className="text-xs text-gray-500 mb-1">Pelanggan</p>
-                    <p className="font-semibold text-gray-900">{order.name}</p>
-                    <p className="text-sm text-gray-600">{order.phone}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs text-gray-500 mb-1">Total</p>
-                    <p className="text-xl font-bold text-blue-600">
-                      Rp {formatPrice(order.total_price || 0)}
-                    </p>
-                  </div>
-                </div>
-
-                {items.length > 0 && (
-                  <div className="flex items-center gap-2 text-sm text-gray-600">
-                    <Package className="w-4 h-4" />
-                    <span>{items.length} produk</span>
-                  </div>
-                )}
-              </div>
-            );
-          })}
+      {/* Loading — mirrors CircularProgressIndicator */}
+      {isLoading && (
+        <div className="flex flex-col items-center justify-center h-64 gap-4">
+          <Loader2 className="w-8 h-8 text-gray-400 animate-spin" />
+          <p className="text-gray-400 text-sm">Memuat pesanan…</p>
         </div>
       )}
 
-      {showDetailModal && <OrderDetailModal />}
-      {showTrackingModal && <TrackingModal />}
+      {/* Error — mirrors _buildErrorState() */}
+      {!isLoading && errorMessage && (
+        <div className="flex flex-col items-center justify-center h-64 gap-4 text-center bg-white rounded-2xl border border-gray-200 p-8">
+          <div className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center">
+            <AlertCircle className="w-8 h-8 text-gray-400" />
+          </div>
+          <div>
+            <p className="text-gray-900 font-semibold mb-1">Terjadi kesalahan</p>
+            <p className="text-gray-400 text-sm">{errorMessage}</p>
+          </div>
+          <button
+            onClick={fetchOrders}
+            className="flex items-center gap-2 px-5 py-2.5 bg-red-600 text-white rounded-xl text-sm font-semibold hover:bg-red-700 transition-colors">
+            <RefreshCw className="w-4 h-4" /> Coba Lagi
+          </button>
+        </div>
+      )}
+
+      {/* Empty — mirrors _buildEmptyState() */}
+      {!isLoading && !errorMessage && filteredOrders.length === 0 && (
+        <div className="flex flex-col items-center justify-center h-64 gap-4 text-center bg-white rounded-2xl border border-gray-200 p-8">
+          <div className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center">
+            <Package className="w-8 h-8 text-gray-400" />
+          </div>
+          <div>
+            <p className="text-gray-900 font-semibold mb-1">Tidak Ada Transaksi</p>
+            <p className="text-gray-400 text-sm">
+              {selectedFilter === 'all' ? 'Belum ada transaksi masuk' : 'Tidak ada transaksi dengan status ini'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Order cards */}
+      {!isLoading && !errorMessage && filteredOrders.length > 0 && (
+        <div className="space-y-3">
+          {filteredOrders.map((order) => (
+            <OrderCard
+              key={order.id}
+              order={order}
+              onOpenDetail={openDetail}
+              onRefresh={fetchOrders}
+              onToast={showToast}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };
